@@ -353,12 +353,18 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
     );
   });
 
-  it.skipIf(!example3)("exposes bundled CSV, XLSX, HTML, DBC and LDF matrix downloads for ee-arch-example3 with zero external requests", async () => {
+  it.each(example3 ? ["builtin", "external"] : ["builtin"])(
+    "exposes bundled CSV, XLSX, HTML, DBC and LDF matrix downloads for ee-arch-example3 (%s) with zero external requests", async (source) => {
     await withServedPagesSite(
       {
         browser,
         cliBin,
-        sourceProjectDir: example3!,
+        sourceProjectDir: source === "external" ? example3! : zonalVehicle,
+        prepare: (project) => {
+          if (source === "builtin") {
+            fs.cpSync(path.join(workspaceRoot, "tests/fixtures/auto-pack-overrides"), project, { recursive: true });
+          }
+        },
         tmpPrefix: "arction-pages-ex3-matrix-",
         layoutYaml: "view: communication\nnodes: {}\n",
       },
@@ -381,7 +387,12 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
           expect(await link.getAttribute("href")).toBe(expectedHref);
           const resp = await page.request.get(new URL(expectedHref, baseUrl).toString());
           expect(resp.status()).toBe(200);
-          expect((await resp.body()).length).toBeGreaterThan(200);
+          const body = await resp.body();
+          expect(body.length).toBeGreaterThan(200);
+          if (/\.(dbc|ldf)$/.test(label)) {
+            const golden = path.join(workspaceRoot, "crates/arction-cli/tests/golden", label);
+            expect(body.toString()).toBe(fs.readFileSync(golden, "utf8"));
+          }
         }
 
         expect(outboundRequests).toEqual([]);

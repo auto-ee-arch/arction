@@ -319,13 +319,13 @@ pub fn render_communication_matrix(
         MatrixExportFormat::Xlsx => xlsx::render_xlsx(matrix),
         MatrixExportFormat::Html => html::render_html(matrix).into_bytes(),
         MatrixExportFormat::Dbc | MatrixExportFormat::Ldf => {
-            let files = bus_files(matrix, format)?;
+            let files = bus_files(matrix, format).collect::<Result<Vec<_>, _>>()?;
             if files.len() != 1 {
                 return Err(MatrixExportError::InvalidBus(
                     "select one matching --network or use --out DIRECTORY for all buses".into(),
                 ));
             }
-            files.into_values().next().unwrap()
+            files.into_iter().next().unwrap().1
         }
     })
 }
@@ -333,14 +333,13 @@ pub fn render_communication_matrix(
 pub(crate) fn bus_files(
     matrix: &CommunicationMatrix,
     format: MatrixExportFormat,
-) -> Result<BTreeMap<String, Vec<u8>>, MatrixExportError> {
+) -> impl Iterator<Item = Result<(String, Vec<u8>), MatrixExportError>> + '_ {
     let networks: BTreeSet<_> = match format {
         MatrixExportFormat::Dbc => matrix.can_rows.iter().map(|r| &r.network).collect(),
         MatrixExportFormat::Ldf => matrix.lin_rows.iter().map(|r| &r.network).collect(),
-        _ => return Ok(BTreeMap::new()),
+        _ => BTreeSet::new(),
     };
-    let mut files = BTreeMap::new();
-    for network in networks {
+    networks.into_iter().map(move |network| {
         if network.is_empty()
             || !network
                 .bytes()
@@ -351,16 +350,13 @@ pub(crate) fn bus_files(
             )));
         }
         let content = if format == MatrixExportFormat::Dbc {
-            bus::dbc(matrix, network)?
+            bus::dbc(matrix, network)
         } else {
             bus::ldf(matrix, network)
-        };
-        files.insert(
-            format!("{network}.{}", format.as_str()),
-            content.into_bytes(),
-        );
-    }
-    Ok(files)
+        }
+        .map_err(|err| MatrixExportError::InvalidBus(format!("{network}: {err}")))?;
+        Ok((format!("{network}.{}", format.as_str()), content.into_bytes()))
+    })
 }
 
 fn has_yaml_extension(path: &Path) -> bool {
@@ -403,7 +399,7 @@ pub fn write_matrix_export(
         && ((options.network.is_none() && !named_file) || output_path.is_dir())
     {
         let matrix = derive_communication_matrix(project_root, options)?;
-        let files = bus_files(&matrix, format)?;
+        let files = bus_files(&matrix, format).collect::<Result<Vec<_>, _>>()?;
         if files.is_empty() {
             return Err(MatrixExportError::InvalidBus(format!(
                 "no matching {} Networks with frames",
@@ -417,7 +413,7 @@ pub fn write_matrix_export(
             total += bytes.len();
         }
         let path = if files.len() == 1 {
-            output_path.join(files.keys().next().unwrap())
+            output_path.join(&files[0].0)
         } else {
             output_path.to_path_buf()
         };

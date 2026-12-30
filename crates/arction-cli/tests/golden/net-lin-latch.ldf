@@ -22,6 +22,14 @@ Frames {
     }
 }
 
+Node_attributes {
+    // Assumed static LIN 1.3 slaves (classic checksum). NADs are export-only.
+    node_latch {
+        LIN_protocol = "1.3";
+        configured_NAD = 1;
+    }
+}
+
 Schedule_tables {
     schedule_latch {
         frame_lin_request delay 10 ms;

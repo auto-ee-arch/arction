@@ -20,20 +20,22 @@ struct Names {
     used: BTreeSet<String>,
 }
 
+fn allocate(used: &mut BTreeSet<String>, id: &str) -> String {
+    let base = name(id);
+    let mut candidate = base.clone();
+    let mut suffix = 2;
+    while !used.insert(candidate.clone()) {
+        candidate = format!("{base}_{suffix}");
+        suffix += 1;
+    }
+    candidate
+}
+
 impl Names {
     fn get(&mut self, id: &str) -> String {
         self.assigned
             .entry(id.to_owned())
-            .or_insert_with(|| {
-                let base = name(id);
-                let mut candidate = base.clone();
-                let mut suffix = 2;
-                while !self.used.insert(candidate.clone()) {
-                    candidate = format!("{base}_{suffix}");
-                    suffix += 1;
-                }
-                candidate
-            })
+            .or_insert_with(|| allocate(&mut self.used, id))
             .clone()
     }
 }
@@ -43,6 +45,84 @@ fn escaped(value: &str) -> String {
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace(['\n', '\r'], " ")
+}
+
+#[derive(PartialEq)]
+enum SignalType {
+    Signed,
+    Unsigned,
+    Opaque,
+}
+
+impl super::MappedSignalFields {
+    fn signal_type(&self) -> Result<SignalType, MatrixExportError> {
+        match self.data_type.as_str() {
+            "int" => Ok(SignalType::Signed),
+            "uint" | "bool" | "enum" => Ok(SignalType::Unsigned),
+            "opaque" => Ok(SignalType::Opaque),
+            other => Err(MatrixExportError::InvalidBus(format!(
+                "{}: unsupported type {other}",
+                self.element_or_interface_id
+            ))),
+        }
+    }
+    fn big_endian(&self) -> Result<bool, MatrixExportError> {
+        match self.byte_order.as_str() {
+            "big_endian" => Ok(true),
+            "little_endian" => Ok(false),
+            other => Err(MatrixExportError::InvalidBus(format!(
+                "{}: unknown byte order {other}",
+                self.element_or_interface_id
+            ))),
+        }
+    }
+}
+
+impl super::CanMatrixRow {
+    fn fd(&self) -> Result<bool, MatrixExportError> {
+        match self.bus_type.as_str() {
+            "CAN-FD" => Ok(true),
+            "CAN" => Ok(false),
+            other => Err(MatrixExportError::InvalidBus(format!(
+                "{}: unknown bus type {other}",
+                self.frame_id
+            ))),
+        }
+    }
+    fn extended(&self) -> Result<bool, MatrixExportError> {
+        match self.id_format.as_str() {
+            "extended" => Ok(true),
+            "standard" => Ok(false),
+            other => Err(MatrixExportError::InvalidBus(format!(
+                "{}: unknown CAN ID format {other}",
+                self.frame_id
+            ))),
+        }
+    }
+}
+
+fn enum_key(
+    s: &super::MappedSignalFields,
+    key: &str,
+    len: u64,
+    signed: bool,
+) -> Result<i128, MatrixExportError> {
+    let bits = len.min(64);
+    let range = if signed && bits > 0 {
+        let half = 1_i128 << (bits - 1);
+        -half..half
+    } else {
+        0..(1_i128 << bits)
+    };
+    key.parse::<i128>()
+        .ok()
+        .filter(|v| range.contains(v))
+        .ok_or_else(|| {
+            MatrixExportError::InvalidBus(format!(
+                "{}: invalid enum key {key:?} for {len} bits",
+                s.element_or_interface_id
+            ))
+        })
 }
 
 pub(super) fn dbc(
@@ -69,7 +149,9 @@ pub(super) fn dbc(
         "VERSION \"\"\n\nNS_ :\n\nBS_:\n\nBU_: {}\n",
         nodes.into_iter().collect::<Vec<_>>().join(" ")
     );
-    let fd = rows.iter().any(|r| r.bus_type == "CAN-FD");
+    let fd = rows
+        .iter()
+        .try_fold(false, |any, r| r.fd().map(|fd| any || fd))?;
     let mut attrs = String::new();
     let mut values = String::new();
     if fd {
@@ -77,7 +159,7 @@ pub(super) fn dbc(
     }
     for frame in rows.chunk_by(|a, b| a.frame_id == b.frame_id) {
         let r = frame[0];
-        let extended = r.id_format == "extended";
+        let extended = r.extended()?;
         let id = r.can_id | if extended { 1 << 31 } else { 0 };
         writeln!(
             output,
@@ -88,7 +170,7 @@ pub(super) fn dbc(
         )
         .unwrap();
         if fd {
-            let format = if r.bus_type == "CAN-FD" { 14 } else { 0 } + u8::from(extended);
+            let format = if r.fd()? { 14 } else { 0 } + u8::from(extended);
             writeln!(attrs, "BA_ \"VFrameFormat\" BO_ {id} {format};").unwrap();
             writeln!(attrs, "BA_ \"CANFD_BRS\" BO_ {id} {};", u8::from(r.brs)).unwrap();
         }
@@ -108,12 +190,34 @@ pub(super) fn dbc(
                     .join(",")
             };
             // Arction counts bits linearly. DBC uses sawtooth MSB numbering for Motorola.
-            let (start, order) = if s.byte_order == "big_endian" {
-                (start ^ 7, 0)
+            let (start, order) = if s.big_endian()? {
+                let error = || {
+                    MatrixExportError::InvalidBus(format!(
+                        "{}: cannot represent bits {start} + {len} in Motorola order",
+                        s.element_or_interface_id
+                    ))
+                };
+                let end = start
+                    .checked_add(len)
+                    .filter(|end| len > 0 && *end <= r.length_bytes.saturating_mul(8))
+                    .ok_or_else(error)?;
+                let msb = (start | 7).min(end - 1);
+                // Sawtooth indices advance linearly after reflecting each byte.
+                for offset in 0..len {
+                    let bit = (msb ^ 7).checked_add(offset).ok_or_else(error)? ^ 7;
+                    if !(start..end).contains(&bit) {
+                        return Err(error());
+                    }
+                }
+                (msb, 0)
             } else {
                 (start, 1)
             };
-            let sign = if s.data_type == "int" { '-' } else { '+' };
+            let sign = if s.signal_type()? == SignalType::Signed {
+                '-'
+            } else {
+                '+'
+            };
             writeln!(
                 output,
                 " SG_ {signal} : {start}|{len}@{order}{sign} ({},{}) [{}|{}] \"{}\" {receivers}",
@@ -127,6 +231,7 @@ pub(super) fn dbc(
             if !s.values.is_empty() {
                 write!(values, "VAL_ {id} {signal}").unwrap();
                 for (raw, label) in &s.values {
+                    let raw = enum_key(s, raw, len, sign == '-')?;
                     write!(values, " {raw} \"{}\"", escaped(label)).unwrap();
                 }
                 values.push_str(";\n");
@@ -136,7 +241,10 @@ pub(super) fn dbc(
     Ok(format!("{output}\n{attrs}{values}"))
 }
 
-pub(super) fn ldf(matrix: &CommunicationMatrix, network: &str) -> String {
+pub(super) fn ldf(
+    matrix: &CommunicationMatrix,
+    network: &str,
+) -> Result<String, MatrixExportError> {
     let rows = matrix
         .lin_rows
         .iter()
@@ -147,24 +255,71 @@ pub(super) fn ldf(matrix: &CommunicationMatrix, network: &str) -> String {
         .iter()
         .filter(|r| r.network == network)
         .collect::<Vec<_>>();
+    if slots.is_empty() {
+        return Err(MatrixExportError::InvalidBus(
+            "LDF requires a ScheduleTable".into(),
+        ));
+    }
+    let mut base_us = 0_u64;
+    for slot in &slots {
+        if !rows.iter().any(|r| r.frame_id == slot.frame_id) {
+            return Err(MatrixExportError::InvalidBus(format!(
+                "ScheduleTable {} references unavailable frame {}",
+                slot.schedule_id, slot.frame_id
+            )));
+        }
+        let mut us = (slot.delay_ms * 1000.).round() as u64;
+        if us == 0 || us as f64 / 1000. != slot.delay_ms {
+            return Err(MatrixExportError::InvalidBus(format!(
+                "{} delay must be positive whole microseconds",
+                slot.schedule_id
+            )));
+        }
+        // Euclid's algorithm finds a common tick across all tables.
+        while us != 0 {
+            (base_us, us) = (us, base_us % us);
+        }
+    }
+    let base_ms = if base_us.is_multiple_of(1000) {
+        1.
+    } else {
+        base_us as f64 / 1000.
+    };
     // The schema has no explicit LIN master. Prefer the publisher opening the schedule.
-    let master = slots
-        .first()
-        .and_then(|slot| rows.iter().find(|r| r.frame_id == slot.frame_id))
-        .copied()
-        .unwrap_or(rows[0]);
+    let master = rows
+        .iter()
+        .find(|r| r.frame_id == slots[0].frame_id)
+        .expect("validated schedule frame");
     let mut names = Names::default();
     let slaves = rows
         .iter()
         .flat_map(|r| std::iter::once(&r.publisher).chain(&r.bus_receivers))
         .filter(|n| **n != master.publisher)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
         .map(|n| names.get(n))
-        .collect::<BTreeSet<_>>();
+        .collect::<Vec<_>>();
+    if !(1..=125).contains(&slaves.len()) {
+        return Err(MatrixExportError::InvalidBus(
+            "LDF requires 1..125 slaves".into(),
+        ));
+    }
+    let mut attributes = String::from(
+        "    // Assumed static LIN 1.3 slaves (classic checksum). NADs are export-only.\n",
+    );
+    for (i, slave) in slaves.iter().enumerate() {
+        writeln!(
+            attributes,
+            "    {slave} {{\n        LIN_protocol = \"1.3\";\n        configured_NAD = {};\n    }}",
+            i + 1
+        )
+        .unwrap();
+    }
     let mut output = format!(
-        "LIN_description_file;\nLIN_protocol_version = \"2.2\";\nLIN_language_version = \"2.2\";\nLIN_speed = {} kbps;\n\nNodes {{\n    Master: {}, 1 ms, 0 ms;\n    Slaves: {};\n}}\n",
+        "LIN_description_file;\nLIN_protocol_version = \"2.2\";\nLIN_language_version = \"2.2\";\nLIN_speed = {} kbps;\n\nNodes {{\n    Master: {}, {base_ms} ms, 0 ms;\n    Slaves: {};\n}}\n",
         master.speed_kbps.unwrap_or(19.2),
         names.get(&master.publisher),
-        slaves.into_iter().collect::<Vec<_>>().join(", ")
+        slaves.join(", ")
     );
     let mut signals = String::new();
     let mut frames = String::new();
@@ -174,6 +329,12 @@ pub(super) fn ldf(matrix: &CommunicationMatrix, network: &str) -> String {
     let mut used = BTreeSet::new();
     for frame in rows.chunk_by(|a, b| a.frame_id == b.frame_id) {
         let first = frame[0];
+        if !(0..=59).contains(&first.lin_id) {
+            return Err(MatrixExportError::InvalidBus(format!(
+                "frame {} has reserved LIN ID {}",
+                first.frame_id, first.lin_id
+            )));
+        }
         let publisher = names.get(&first.publisher);
         writeln!(
             frames,
@@ -188,26 +349,56 @@ pub(super) fn ldf(matrix: &CommunicationMatrix, network: &str) -> String {
             let (Some(start), Some(len)) = (s.start_bit, s.length_bits) else {
                 continue;
             };
-            let mut signal = name(&s.element_or_interface_id);
-            while !used.insert(signal.clone()) {
-                signal.push('_');
+            if row.bus_receivers.is_empty() {
+                return Err(MatrixExportError::InvalidBus(format!(
+                    "{} has no LIN receiver",
+                    s.element_or_interface_id
+                )));
             }
+            let kind = s.signal_type()?;
+            let array = len > 16
+                && len <= 64
+                && len % 8 == 0
+                && start % 8 == 0
+                && kind == SignalType::Opaque
+                && s.values.is_empty();
+            if (!(1..=16).contains(&len) && !array)
+                || (s.big_endian()? && len > 8 - start % 8)
+                || start.saturating_add(len) > first.length_bytes.saturating_mul(8)
+            {
+                return Err(MatrixExportError::InvalidBus(format!(
+                    "unsupported LIN mapping {} ({len} bits, {})",
+                    s.element_or_interface_id, s.byte_order
+                )));
+            }
+            // Each LIN mapping has its own declaration, even across repeated PDUs.
+            let signal = allocate(&mut used, &s.element_or_interface_id);
             let receivers = row
                 .bus_receivers
                 .iter()
                 .map(|n| names.get(n))
                 .collect::<Vec<_>>()
                 .join(", ");
-            writeln!(signals, "    {signal}: {len}, 0, {publisher}, {receivers};").unwrap();
+            let initial = if array {
+                format!("{{{}}}", vec!["0"; (len / 8) as usize].join(", "))
+            } else {
+                "0".to_string()
+            };
+            writeln!(
+                signals,
+                "    {signal}: {len}, {initial}, {publisher}, {receivers};"
+            )
+            .unwrap();
             writeln!(frames, "        {signal}, {start};").unwrap();
+            if array {
+                continue;
+            }
             writeln!(encodings, "    enc_{signal} {{").unwrap();
             if s.values.is_empty() {
                 let scale = s.factor.unwrap_or(1.);
                 let offset = s.offset.unwrap_or(0.);
-                let raw_max = u64::MAX
-                    .checked_shr(64_u32.saturating_sub(len as u32))
-                    .unwrap_or(0);
-                let raw = |v: f64| ((v - offset) / scale).round() as u64;
+                let raw_max = (1_u64 << len) - 1;
+                let raw = |v: f64| (((v - offset) / scale).round() as u64).min(raw_max);
                 let low = s.min.map(raw).unwrap_or(0);
                 let high = s.max.map(raw).unwrap_or(raw_max);
                 writeln!(
@@ -220,6 +411,7 @@ pub(super) fn ldf(matrix: &CommunicationMatrix, network: &str) -> String {
                 .unwrap();
             } else {
                 for (value, label) in &s.values {
+                    let value = enum_key(s, value, len, false)?;
                     writeln!(
                         encodings,
                         "        logical_value, {value}, \"{}\";",
@@ -249,11 +441,15 @@ pub(super) fn ldf(matrix: &CommunicationMatrix, network: &str) -> String {
     for (heading, body) in [
         ("Signals", signals),
         ("Frames", frames),
+        ("Node_attributes", attributes),
         ("Schedule_tables", schedules),
         ("Signal_encoding_types", encodings),
         ("Signal_representation", representations),
     ] {
+        if body.is_empty() {
+            continue;
+        }
         writeln!(output, "\n{heading} {{\n{body}}}").unwrap();
     }
-    output
+    Ok(output)
 }

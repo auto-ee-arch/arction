@@ -365,9 +365,14 @@ fn write_bundled_matrix_exports(
         crate::matrix::MatrixExportFormat::Dbc,
         crate::matrix::MatrixExportFormat::Ldf,
     ] {
-        let files = crate::matrix::bus_files(&matrix, format)
-            .map_err(|err| BuildPagesError::IoError(err.to_string()))?;
-        for (filename, bytes) in files {
+        for file in crate::matrix::bus_files(&matrix, format) {
+            let (filename, bytes) = match file {
+                Ok(file) => file,
+                Err(err) => {
+                    eprintln!("Skipping unsupported {} export: {err}", format.as_str());
+                    continue;
+                }
+            };
             let path = format!("{DEFAULT_MATRIX_EXPORTS_DIR}/{filename}");
             crate::matrix::write_export_bytes(&root_dir.join(&path), &bytes)
                 .map_err(|err| BuildPagesError::IoError(err.to_string()))?;

@@ -9,10 +9,19 @@ import { ElementExplorer } from "./ElementExplorer";
 import { EntityInspectorDrawer } from "./EntityInspectorDrawer";
 import { LogicalInterfacesView } from "./LogicalInterfacesView";
 import { PowerTopologyView } from "./PowerTopologyView";
+import { VersionComparisonView } from "./VersionComparisonView";
 import { resolveActivePowerMode } from "./format";
 import { buildEntityIndex, filterEntities } from "./search";
 import { computeTraceabilityChain } from "./traceability";
-import type { MatrixExportAssets, NodeLayout, PagesModelBundle, Problem } from "./types";
+import type {
+  ComparisonManifest,
+  ComparisonPairSummary,
+  DiffReport,
+  MatrixExportAssets,
+  NodeLayout,
+  PagesModelBundle,
+  Problem,
+} from "./types";
 import arctionLogo from "./assets/arction-logo.png";
 import "./styles.css";
 
@@ -36,9 +45,16 @@ export { ElementExplorer } from "./ElementExplorer";
 export { EntityInspectorDrawer } from "./EntityInspectorDrawer";
 export { LogicalInterfacesView } from "./LogicalInterfacesView";
 export { PowerTopologyView } from "./PowerTopologyView";
+export { VersionComparisonView } from "./VersionComparisonView";
 
 export type ArctionShellMode = "readonly" | "desktop";
-export type ArctionViewId = "logical" | "communication" | "power" | "allocation" | "matrix";
+export type ArctionViewId =
+  | "logical"
+  | "communication"
+  | "power"
+  | "allocation"
+  | "matrix"
+  | "comparison";
 
 export type { CanvasConnection };
 export interface CanvasConnectRequest extends CanvasConnection {
@@ -51,12 +67,13 @@ export interface InspectorAuthoringContext {
   activePowerMode: string;
 }
 
-const VIEW_TABS: Array<{ id: ArctionViewId; label: string }> = [
+const VIEW_TABS: Array<{ id: ArctionViewId; label: string; readonlyOnly?: boolean }> = [
   { id: "logical", label: "Logical Interfaces" },
   { id: "communication", label: "Communication Topology" },
   { id: "power", label: "Power Topology" },
   { id: "allocation", label: "Allocation & Load" },
   { id: "matrix", label: "Communication Matrix" },
+  { id: "comparison", label: "Version Comparison", readonlyOnly: true },
 ];
 
 function resolveExportAssetHref(relPath: string, baseUrl: string): string {
@@ -102,6 +119,8 @@ export interface ArctionShellProps {
   renderProblemAction?: (problem: Problem) => ReactNode;
   renderReprogrammingAction?: () => ReactNode;
   matrixExportBaseUrl?: string;
+  comparisonManifest?: ComparisonManifest | null;
+  loadComparisonDiff?: (pair: ComparisonPairSummary) => Promise<DiffReport>;
   onSaveNodeLayouts?: (
     view: ArctionViewId,
     updates: Record<string, NodeLayout>,
@@ -133,6 +152,8 @@ export function ArctionShell({
   renderProblemAction,
   renderReprogrammingAction,
   matrixExportBaseUrl = "./",
+  comparisonManifest,
+  loadComparisonDiff,
   onSaveNodeLayouts,
   onCanvasConnect,
 }: ArctionShellProps) {
@@ -196,6 +217,16 @@ export function ArctionShell({
   const entityIndex = useMemo(
     () => (model ? buildEntityIndex(model) : []),
     [model],
+  );
+  const currentEntityIds = useMemo(
+    () => new Set(entityIndex.map((entry) => entry.id)),
+    [entityIndex],
+  );
+  const effectiveComparisonManifest =
+    comparisonManifest !== undefined ? comparisonManifest : (model?.comparisons ?? null);
+  const visibleViewTabs = useMemo(
+    () => VIEW_TABS.filter((tab) => !tab.readonlyOnly || mode === "readonly"),
+    [mode],
   );
 
   const effectiveSelectedEntityId = useMemo(() => {
@@ -422,7 +453,7 @@ export function ArctionShell({
       <div className="arction-view-bar">
         <button type="button" className="arction-view-tab-btn" aria-expanded={explorerOpen} onClick={() => setExplorerOpen(!explorerOpen)}>Explorer</button>
         <div className="arction-view-tabs" role="tablist" aria-label="Architecture Views">
-          {VIEW_TABS.map((tab) => (
+          {visibleViewTabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
@@ -493,6 +524,16 @@ export function ArctionShell({
                     setReadonlyYamlJumpSeq((seq) => seq + 1);
                   }
                 }
+              }}
+            />
+          )}
+          {activeView === "comparison" && mode === "readonly" && (
+            <VersionComparisonView
+              manifest={effectiveComparisonManifest}
+              loadDiff={loadComparisonDiff}
+              currentEntityIds={currentEntityIds}
+              onSelectEntity={(id) => {
+                setSelectedEntityId(id);
               }}
             />
           )}
@@ -605,6 +646,13 @@ export function ArctionShell({
               {(model.model.schedule_tables ?? []).length} ScheduleTables ·{" "}
               {(model.model.socket_connections ?? []).length} SocketConnections ·{" "}
               {(model.model.service_bindings ?? []).length} ServiceBindings
+            </>
+          )}
+          {activeView === "comparison" && (
+            <>
+              {effectiveComparisonManifest && effectiveComparisonManifest.pairs.length > 0
+                ? `${effectiveComparisonManifest.pairs.length} comparison pair${effectiveComparisonManifest.pairs.length === 1 ? "" : "s"}`
+                : "Single revision"}
             </>
           )}
         </span>

@@ -11,7 +11,7 @@ import type {
 } from "./EntityComposerModal";
 
 export const relationByView: Record<
-  Exclude<ArctionViewId, "matrix">,
+  Exclude<ArctionViewId, "matrix" | "comparison">,
   { label: string; kind: RelationDraftKind }
 > = {
   logical: { label: "+ Add Interface", kind: "interface" },
@@ -49,13 +49,14 @@ export const createActionsByView: Record<
     { label: "+ Add Allocation", kind: "function_allocation" },
     { label: "+ Add InterfaceRoute", kind: "interface_route" },
   ],
+  comparison: [],
 };
 
 export function resolveCanvasConnectDraft(
   model: PagesModelBundle,
   req: CanvasConnectRequest,
 ): EntityDraftSeed | null {
-  if (req.view === "matrix") return null;
+  if (req.view === "matrix" || req.view === "comparison") return null;
   const { kind } = relationByView[req.view];
   let { sourceId, targetId, sourceHandle, targetHandle } = req;
 

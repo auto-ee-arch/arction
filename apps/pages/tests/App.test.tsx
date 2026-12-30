@@ -240,4 +240,134 @@ describe("Pages App", () => {
       ).toBe("/repo/exports/communication-matrix.html");
     });
   });
+
+  it("shows single-revision notice with zero extra fetches when model.json has no comparisons", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify(sampleBundle), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Static Pages Demo E/E" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Version Comparison" }));
+    expect(screen.getByTestId("version-comparison-empty").textContent).toMatch(/single revision/i);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledWith("./model.json", expect.any(Object));
+  });
+
+  it("loads comparisons/index.json and precomputed diff.json relative to modelUrl under a repository sub-path", async () => {
+    const manifest = {
+      manifest_version: 1,
+      index_path: "comparisons/index.json",
+      pairs: [
+        {
+          id: "v1.0.0",
+          base_ref: "v1.0.0",
+          head_ref: "current",
+          label: "v1.0.0 → current",
+          diff_path: "comparisons/v1.0.0/diff.json",
+          base_schema_version: 1,
+          head_schema_version: 2,
+          base_status: "ok" as const,
+          head_status: "warning" as const,
+          summary: {
+            added: 1,
+            modified: 0,
+            removed: 0,
+            budget_changes: 0,
+            introduced_warnings: 0,
+            introduced_errors: 0,
+            resolved_warnings: 0,
+            resolved_errors: 0,
+            direct_teams: 1,
+            impacted_teams: 0,
+          },
+        },
+      ],
+    };
+    const withComparisons: PagesModelBundle = {
+      ...sampleBundle,
+      comparisons: manifest,
+    };
+    const diffPayload = {
+      base: "v1.0.0",
+      head: "current",
+      base_status: "ok",
+      head_status: "warning",
+      summary: manifest.pairs[0].summary,
+      entities: [
+        {
+          layer: "physical",
+          kind: "node",
+          id: "node-a",
+          name: "Node A",
+          change: "added",
+          head_file: "physical/nodes/a.yaml",
+          head_owner: "team-core",
+          field_changes: [],
+        },
+      ],
+      budgets: { network: [], power: [], compute: [], reprogramming: [] },
+      direct_changes: [
+        {
+          team_id: "team-core",
+          team_name: "Core Team",
+          changes: [
+            {
+              layer: "physical",
+              kind: "node",
+              id: "node-a",
+              name: "Node A",
+              change: "added",
+            },
+          ],
+        },
+      ],
+      impacted_teams: [],
+    };
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/repo/model.json?ref=feat/x#sec/1") {
+        return new Response(JSON.stringify(withComparisons), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url === "/repo/comparisons/index.json") {
+        return new Response(JSON.stringify(manifest), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url === "/repo/comparisons/v1.0.0/diff.json") {
+        return new Response(JSON.stringify(diffPayload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("Not Found", { status: 404, statusText: "Not Found" });
+    });
+
+    render(<App modelUrl="/repo/model.json?ref=feat/x#sec/1" />);
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Static Pages Demo E/E" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Version Comparison" }));
+    await waitFor(() => {
+      const view = screen.getByTestId("version-comparison-view");
+      expect(view.textContent).toContain("Node A");
+      expect(view.textContent).toContain("Core Team");
+    });
+
+    const fetchedUrls = fetchSpy.mock.calls.map(([u]) => String(u));
+    expect(fetchedUrls).toContain("/repo/comparisons/index.json");
+    expect(fetchedUrls).toContain("/repo/comparisons/v1.0.0/diff.json");
+  });
 });

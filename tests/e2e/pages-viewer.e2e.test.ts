@@ -1857,4 +1857,343 @@ service_bindings:
     },
     60_000,
   );
+
+  it(
+    "shows a graceful single-revision notice in Version Comparison when built without --compare and makes zero 404 or external requests",
+    async () => {
+      await withServedPagesSite(
+        {
+          browser,
+          cliBin,
+          tmpPrefix: "arction-pages-single-rev-",
+          sourceProjectDir: fixtureRoot,
+          layoutYaml: "view: communication\nnodes: {}\n",
+        },
+        async ({ page, requestedUrls, outboundRequests, pageErrors }) => {
+          await page.getByRole("tab", { name: "Version Comparison" }).click();
+          const notice = page.getByTestId("version-comparison-empty");
+          await notice.waitFor({ state: "visible" });
+          const text = await notice.textContent();
+          expect(text).toMatch(/single revision/i);
+          expect(text).toContain("--compare");
+
+          expect(
+            await page.getByRole("button", { name: /save|edit|delete|add|create/i }).count(),
+          ).toBe(0);
+          expect(requestedUrls.some((u) => u.includes("comparisons/"))).toBe(false);
+          expect(requestedUrls.some((u) => u.endsWith(".wasm"))).toBe(false);
+          expect(outboundRequests).toEqual([]);
+          expect(pageErrors).toEqual([]);
+        },
+      );
+    },
+    60_000,
+  );
+
+  it(
+    "switches precomputed comparison pairs in the built static Pages site and renders entity diffs, Reprogramming Budget deltas, Direct Changes, and Impacted Teams with zero WASM or external requests",
+    async () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-pages-compare-e2e-"));
+      let server: StaticServer | null = null;
+      let page: Page | null = null;
+
+      const runGit = (cwd: string, args: string[]) => {
+        execFileSync("git", args, { cwd, encoding: "utf-8" });
+      };
+      const writeFile = (root: string, rel: string, content: string) => {
+        const target = path.join(root, rel);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, content);
+      };
+
+      try {
+        const repoDir = path.join(tmpDir, "repo");
+        fs.mkdirSync(repoDir, { recursive: true });
+        runGit(repoDir, ["init", "-b", "main"]);
+        runGit(repoDir, ["config", "user.name", "Arction Test"]);
+        runGit(repoDir, ["config", "user.email", "test@arction.local"]);
+
+        // Commit 1 (v1.0.0): schema_version 1
+        writeFile(
+          repoDir,
+          "arction.yaml",
+          "schema_version: 1\nproject:\n  id: pages-compare\n  name: Pages Compare Demo\n",
+        );
+        writeFile(
+          repoDir,
+          "teams.yaml",
+          [
+            "teams:",
+            "  - { id: team-adas, name: ADAS Team, github_team: '@org/adas' }",
+            "  - { id: team-body, name: Body Team, github_team: '@org/body' }",
+            "  - { id: team-platform, name: Platform Team, github_team: '@org/platform' }",
+            "domains:",
+            "  - { id: domain-adas, name: ADAS, default_owner: team-adas }",
+            "  - { id: domain-body, name: Body, default_owner: team-body }",
+            "  - { id: domain-platform, name: Platform, default_owner: team-platform }",
+            "",
+          ].join("\n"),
+        );
+        writeFile(
+          repoDir,
+          "logical/core.yaml",
+          [
+            "functions:",
+            "  - { id: fn-sensor, name: Sensor, domain: domain-adas }",
+            "  - { id: fn-zcu, name: ZCU, domain: domain-body }",
+            "interfaces:",
+            "  - id: if-speed",
+            "    name: Speed Signal",
+            "    kind: signal",
+            "    domain: domain-adas",
+            "    producer: fn-sensor",
+            "    consumers: [fn-zcu]",
+            "    payload_bytes: 8",
+            "    rate_hz: 50",
+            "",
+          ].join("\n"),
+        );
+        writeFile(
+          repoDir,
+          "physical/nodes/nodes.yaml",
+          [
+            "nodes:",
+            "  - { id: node-sensor, name: Sensor, kind: sensor, domain: domain-adas }",
+            "  - { id: node-zcu, name: Front ZCU, kind: ecu, domain: domain-body }",
+            "",
+          ].join("\n"),
+        );
+        writeFile(
+          repoDir,
+          "physical/networks/nets.yaml",
+          [
+            "networks:",
+            "  - { id: net-canfd, name: Front CAN-FD, technology: can_fd, max_bandwidth_mbps: 5.0, domain: domain-platform }",
+            "links:",
+            "  - { id: link-s-can, name: Sensor CAN, from_node: node-sensor, network: net-canfd, domain: domain-platform }",
+            "  - { id: link-z-can, name: ZCU CAN, from_node: node-zcu, network: net-canfd, domain: domain-platform }",
+            "",
+          ].join("\n"),
+        );
+        writeFile(
+          repoDir,
+          "allocations/alloc.yaml",
+          [
+            "function_allocations:",
+            "  - { id: alloc-s, function: fn-sensor, node: node-sensor, domain: domain-adas }",
+            "  - { id: alloc-z, function: fn-zcu, node: node-zcu, domain: domain-body }",
+            "",
+          ].join("\n"),
+        );
+        runGit(repoDir, ["add", "-A"]);
+        runGit(repoDir, ["-c", "commit.gpgsign=false", "commit", "-m", "v1.0.0"]);
+        runGit(repoDir, ["tag", "v1.0.0"]);
+
+        // Commit 2 (v2.0.0): schema_version 2 with PDU, Frame, diagnostics, Reprogramming Budget
+        writeFile(
+          repoDir,
+          "arction.yaml",
+          [
+            "schema_version: 2",
+            "project:",
+            "  id: pages-compare",
+            "  name: Pages Compare Demo",
+            "budgets:",
+            "  reprogramming:",
+            "    efficiency: 0.5",
+            "    warning_pct: 80.0",
+            "    error_pct: 100.0",
+            "",
+          ].join("\n"),
+        );
+        writeFile(
+          repoDir,
+          "logical/core.yaml",
+          [
+            "functions:",
+            "  - { id: fn-sensor, name: Sensor, domain: domain-adas }",
+            "  - { id: fn-zcu, name: ZCU, domain: domain-body }",
+            "interfaces:",
+            "  - id: if-speed",
+            "    name: Speed Signal",
+            "    kind: signal",
+            "    domain: domain-adas",
+            "    producer: fn-sensor",
+            "    consumers: [fn-zcu]",
+            "    payload_bytes: 8",
+            "    rate_hz: 50",
+            "    data_elements:",
+            "      - { id: de-speed, name: Speed, type: uint, length_bits: 16 }",
+            "",
+          ].join("\n"),
+        );
+        const writeNodesV2 = (imageMb: number) =>
+          writeFile(
+            repoDir,
+            "physical/nodes/nodes.yaml",
+            [
+              "nodes:",
+              "  - id: node-tester",
+              "    name: OBD Tester",
+              "    kind: ecu",
+              "    domain: domain-platform",
+              "    diagnostics:",
+              "      role: tester",
+              "      doip: { logical_address: 0x0E80 }",
+              "  - { id: node-sensor, name: Sensor, kind: sensor, domain: domain-adas }",
+              "  - id: node-zcu",
+              "    name: Front ZCU",
+              "    kind: ecu",
+              "    domain: domain-body",
+              "    diagnostics:",
+              "      role: node",
+              "      cantp: { physical_request_id: 0x710, response_id: 0x718 }",
+              "      reprogramming:",
+              `        image_mb: ${imageMb}`,
+              "        max_time_min: 10.0",
+              "",
+            ].join("\n"),
+          );
+        writeNodesV2(20.0);
+        writeFile(
+          repoDir,
+          "physical/networks/nets.yaml",
+          [
+            "networks:",
+            "  - { id: net-canfd, name: Front CAN-FD, technology: can_fd, max_bandwidth_mbps: 5.0, domain: domain-platform }",
+            "links:",
+            "  - { id: link-t-can, name: Tester CAN, from_node: node-tester, network: net-canfd, domain: domain-platform }",
+            "  - { id: link-s-can, name: Sensor CAN, from_node: node-sensor, network: net-canfd, domain: domain-platform }",
+            "  - { id: link-z-can, name: ZCU CAN, from_node: node-zcu, network: net-canfd, domain: domain-platform }",
+            "",
+          ].join("\n"),
+        );
+        const writeCommV2 = (canId: string) =>
+          writeFile(
+            repoDir,
+            "communication/comm.yaml",
+            [
+              "pdus:",
+              "  - id: pdu-speed",
+              "    name: Speed PDU",
+              "    length_kind: fixed",
+              "    length_bytes: 8",
+              "    mappings:",
+              "      - { element: de-speed, start_bit: 0, byte_order: little_endian }",
+              "frames:",
+              "  - id: frame-speed",
+              "    name: Speed Frame",
+              "    network: net-canfd",
+              "    pdu: pdu-speed",
+              "    length_bytes: 8",
+              `    can_id: ${canId}`,
+              "    id_format: standard",
+              "    fd: true",
+              "    brs: true",
+              "    send_type: cyclic",
+              "    cycle_ms: 20",
+              "    transmitter: node-sensor",
+              "",
+            ].join("\n"),
+          );
+        writeCommV2("0x100");
+        runGit(repoDir, ["add", "-A"]);
+        runGit(repoDir, ["-c", "commit.gpgsign=false", "commit", "-m", "v2.0.0"]);
+        runGit(repoDir, ["tag", "v2.0.0"]);
+
+        // Commit 3: increase reprogramming image_mb (200 MB over 5 Mbps @ 0.5 eff => 10.67 min > 10 min error)
+        // and change frame-speed CAN ID (impacts consumer team-body)
+        writeNodesV2(200.0);
+        writeCommV2("0x140");
+        runGit(repoDir, ["add", "-A"]);
+        runGit(repoDir, ["-c", "commit.gpgsign=false", "commit", "-m", "v2.1.0"]);
+
+        const siteDir = path.join(tmpDir, "site");
+        execFileSync(
+          cliBin,
+          [
+            "build-pages",
+            repoDir,
+            "--ui-bundle",
+            pagesDistDir,
+            "--compare",
+            "v1.0.0",
+            "--compare",
+            "v2.0.0",
+            "--out",
+            siteDir,
+          ],
+          { cwd: workspaceRoot, encoding: "utf-8" },
+        );
+
+        server = await startStaticServer(siteDir);
+        page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+        const { requestedUrls, outboundRequests, failedResponses, pageErrors } =
+          attachPageRequestMonitor(page, server.baseUrl);
+
+        await page.goto(`${server.baseUrl}/`, { waitUntil: "networkidle" });
+        await page.waitForSelector(
+          '[data-testid="communication-topology-view"][data-layout-ready="true"]',
+        );
+
+        await page.getByRole("tab", { name: "Version Comparison" }).click();
+        const view = page.getByTestId("version-comparison-view");
+        await view.waitFor({ state: "visible" });
+        await page.getByTestId("comparison-entity-changes").waitFor({ state: "visible" });
+
+        // Pair 0: v1.0.0 -> current (cross-schema v1 -> v2)
+        const v1Text = await view.textContent();
+        expect(v1Text).toContain("Schema v1 → v2");
+        expect(v1Text).toContain("Speed Frame");
+        expect(v1Text).toContain("Reprogramming Budget");
+        expect(v1Text).toContain("node-zcu");
+
+        // Switch to Pair 1: v2.0.0 -> current
+        const pairSelect = view.getByLabel("Comparison pair");
+        await pairSelect.selectOption("v2.0.0");
+        await page.waitForFunction(() => {
+          const el = document.querySelector('[data-testid="comparison-budget-deltas"]');
+          return !!el && (el.textContent ?? "").includes("introduced error");
+        });
+
+        const budgetText = await view.getByTestId("comparison-budget-deltas").textContent();
+        expect(budgetText).toContain("Reprogramming Budget");
+        expect(budgetText).toContain("node-zcu");
+        expect(budgetText).toContain("introduced error");
+
+        const entityText = await view.getByTestId("comparison-entity-changes").textContent();
+        expect(entityText).toContain("can_id");
+        expect(entityText).toContain("256 → 320");
+
+        const directText = await view.getByTestId("comparison-direct-changes").textContent();
+        expect(directText).toContain("Platform Team");
+        expect(directText).toContain("Body Team");
+
+        const impactedText = await view.getByTestId("comparison-impacted-teams").textContent();
+        expect(impactedText).toContain("ADAS Team");
+        expect(impactedText).toContain("frame-speed");
+
+        // Zero WASM, zero 404s, zero outbound requests, strict read-only
+        expect(
+          await page.getByRole("button", { name: /save|edit|delete|add|create/i }).count(),
+        ).toBe(0);
+        expect(requestedUrls.some((u) => u.endsWith("/comparisons/index.json"))).toBe(true);
+        expect(requestedUrls.some((u) => u.endsWith("/comparisons/v1.0.0/diff.json"))).toBe(true);
+        expect(requestedUrls.some((u) => u.endsWith("/comparisons/v2.0.0/diff.json"))).toBe(true);
+        expect(requestedUrls.some((u) => u.endsWith(".wasm"))).toBe(false);
+        expect(failedResponses).toEqual([]);
+        expect(outboundRequests).toEqual([]);
+        expect(pageErrors).toEqual([]);
+      } finally {
+        if (page) {
+          await page.close();
+        }
+        if (server) {
+          await server.close();
+        }
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
 });

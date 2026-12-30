@@ -1,8 +1,13 @@
 use crate::diagnostics::{DerivedDiagnosticCanRow, ResolvedDiagnosticRoute};
-use crate::problems::{BudgetReport, CheckStatus, CheckSummary, Problem, UnpackedInterface};
+use crate::diff::{compute_diff, DiffReport, DiffSide, DiffSummary};
+use crate::git_snapshot::{materialize_git_ref, resolve_commit_oid, GitCommandPolicy};
+use crate::problems::{BudgetReport, CheckStatus, CheckSummary, Problem, Severity, UnpackedInterface};
 use crate::layout::LayoutError;
 pub use crate::layout::{NodeLayout, ViewLayout, DEFAULT_VIEWS_LAYOUT_DIR};
-use crate::loader::{check_loaded_project_with_unpacked, load_project_with_layout_error};
+use crate::loader::{
+    check_loaded_project, check_loaded_project_with_unpacked, load_project_with_layout_error,
+    load_semantic_project,
+};
 use crate::model::{
     DiagnosticRoute, Domain, EntityKind, EntityLayer, FrameFields, FunctionAllocation, Interface,
     InterfaceRoute, Link, LoadedProject, LogicalFunction, Network, Node, PowerChannel, PowerRail,
@@ -19,6 +24,38 @@ use tar::{Archive, EntryType};
 
 pub const PAGES_BUNDLE_VERSION: u32 = 1;
 pub const DEFAULT_MATRIX_EXPORTS_DIR: &str = "exports";
+pub const DEFAULT_COMPARISONS_DIR: &str = "comparisons";
+pub const COMPARISON_MANIFEST_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BuildPagesOptions {
+    pub compare_refs: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ComparisonPairSummary {
+    pub id: String,
+    pub base_ref: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_commit: Option<String>,
+    pub head_ref: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_commit: Option<String>,
+    pub label: String,
+    pub diff_path: String,
+    pub base_schema_version: u32,
+    pub head_schema_version: u32,
+    pub base_status: CheckStatus,
+    pub head_status: CheckStatus,
+    pub summary: DiffSummary,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ComparisonManifest {
+    pub manifest_version: u32,
+    pub index_path: String,
+    pub pairs: Vec<ComparisonPairSummary>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct MatrixExportAssets {
@@ -54,6 +91,7 @@ pub enum BuildPagesError {
     LoadFailed(Vec<Problem>),
     LayoutError { file: String, message: String },
     UiBundleError(String),
+    CompareError(String),
     IoError(String),
     SerializeError(String),
 }
@@ -84,6 +122,7 @@ impl fmt::Display for BuildPagesError {
                 write!(f, "invalid layout override '{file}': {message}")
             }
             Self::UiBundleError(msg) => write!(f, "invalid UI bundle: {msg}"),
+            Self::CompareError(msg) => write!(f, "comparison failed: {msg}"),
             Self::IoError(msg) => write!(f, "I/O error: {msg}"),
             Self::SerializeError(msg) => write!(f, "failed to serialize model.json: {msg}"),
         }
@@ -180,6 +219,8 @@ pub struct PagesModelBundle {
     pub derived_diagnostic_can_rows: Vec<DerivedDiagnosticCanRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matrix_exports: Option<MatrixExportAssets>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparisons: Option<ComparisonManifest>,
 }
 
 pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, BuildPagesError> {
@@ -295,6 +336,7 @@ fn build_bundle_from_loaded(
         resolved_diagnostic_routes: diagnostics_eval.routes,
         derived_diagnostic_can_rows: diagnostics_eval.derived_can_rows,
         matrix_exports: None,
+        comparisons: None,
         layouts,
     }
 }
@@ -382,8 +424,236 @@ fn write_bundled_matrix_exports(
     Ok(())
 }
 
+struct PrecomputedComparisons {
+    manifest: ComparisonManifest,
+    diffs: Vec<(String, DiffReport)>,
+}
+
+fn fnv1a_64_hex(input: &str) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in input.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn sanitize_ref_slug(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_') {
+            out.push(ch);
+        } else {
+            out.push('-');
+        }
+    }
+    let collapsed = out.replace("..", "-");
+    let trimmed = collapsed.trim_matches(|c| c == '-' || c == '.');
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        "ref".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn allocate_comparison_ids(refs: &[String]) -> Vec<String> {
+    let sanitized: Vec<String> = refs.iter().map(|r| sanitize_ref_slug(r)).collect();
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for slug in &sanitized {
+        *counts.entry(slug.to_ascii_lowercase()).or_insert(0) += 1;
+    }
+    refs.iter()
+        .zip(sanitized)
+        .map(|(raw, slug)| {
+            let needs_hash =
+                slug == "ref" || counts.get(&slug.to_ascii_lowercase()).copied().unwrap_or(0) > 1;
+            if needs_hash {
+                let hash = fnv1a_64_hex(raw);
+                format!("{slug}-{}", &hash[..8])
+            } else {
+                slug
+            }
+        })
+        .collect()
+}
+
+fn dedupe_compare_refs(compare_refs: &[String]) -> Result<Vec<String>, BuildPagesError> {
+    let mut seen = BTreeSet::new();
+    let mut deduped = Vec::new();
+    for raw in compare_refs {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(BuildPagesError::CompareError(
+                "comparison Git ref must not be empty".to_string(),
+            ));
+        }
+        if seen.insert(trimmed.to_string()) {
+            deduped.push(trimmed.to_string());
+        }
+    }
+    Ok(deduped)
+}
+
+fn load_semantic_checked(
+    side: DiffSide,
+    label: &str,
+    dir: &Path,
+) -> Result<(LoadedProject, crate::problems::CheckReport), BuildPagesError> {
+    let loaded = load_semantic_project(dir);
+    let load_errors: Vec<Problem> = loaded
+        .problems
+        .iter()
+        .filter(|p| p.severity == Severity::Error)
+        .cloned()
+        .collect();
+    if !load_errors.is_empty() {
+        let msgs: Vec<String> = load_errors
+            .iter()
+            .map(|p| format!("[{}] {}", p.code, p.message))
+            .collect();
+        return Err(BuildPagesError::CompareError(format!(
+            "failed to load {side} Architecture Project '{label}': {}",
+            msgs.join("; ")
+        )));
+    }
+    let Some(project) = loaded.project else {
+        return Err(BuildPagesError::CompareError(format!(
+            "failed to load {side} Architecture Project '{label}'"
+        )));
+    };
+    let check = check_loaded_project(
+        &project,
+        loaded.schema_version,
+        label.to_string(),
+        loaded.problems,
+    );
+    Ok((project, check))
+}
+
+fn precompute_comparisons(
+    project_root: &Path,
+    compare_refs: &[String],
+) -> Result<Option<PrecomputedComparisons>, BuildPagesError> {
+    let refs = dedupe_compare_refs(compare_refs)?;
+    if refs.is_empty() {
+        return Ok(None);
+    }
+
+    let policy = GitCommandPolicy {
+        offline: true,
+        read_only: true,
+        suppress_window: false,
+    };
+
+    let (head_project, head_check) = load_semantic_checked(DiffSide::Head, "current", project_root)?;
+    let head_commit = resolve_commit_oid("HEAD", project_root, policy);
+    let ids = allocate_comparison_ids(&refs);
+
+    let mut pairs = Vec::with_capacity(refs.len());
+    let mut diffs = Vec::with_capacity(refs.len());
+
+    for (base_ref, id) in refs.into_iter().zip(ids) {
+        let snapshot = materialize_git_ref(DiffSide::Base, &base_ref, project_root, policy)
+            .map_err(|err| BuildPagesError::CompareError(err.to_string()))?;
+        let base_commit = resolve_commit_oid(&base_ref, project_root, policy);
+        let (base_project, base_check) =
+            load_semantic_checked(DiffSide::Base, &base_ref, snapshot.path())?;
+
+        let report = compute_diff(
+            base_ref.clone(),
+            &base_project,
+            &base_check,
+            "current".to_string(),
+            &head_project,
+            &head_check,
+        );
+
+        let diff_path = format!("{DEFAULT_COMPARISONS_DIR}/{id}/diff.json");
+        let pair = ComparisonPairSummary {
+            id,
+            label: format!("{base_ref} → current"),
+            base_ref,
+            base_commit,
+            head_ref: "current".to_string(),
+            head_commit: head_commit.clone(),
+            diff_path: diff_path.clone(),
+            base_schema_version: base_check.schema_version,
+            head_schema_version: head_check.schema_version,
+            base_status: report.base_status,
+            head_status: report.head_status,
+            summary: report.summary.clone(),
+        };
+        pairs.push(pair);
+        diffs.push((diff_path, report));
+    }
+
+    let manifest = ComparisonManifest {
+        manifest_version: COMPARISON_MANIFEST_VERSION,
+        index_path: format!("{DEFAULT_COMPARISONS_DIR}/index.json"),
+        pairs,
+    };
+
+    Ok(Some(PrecomputedComparisons { manifest, diffs }))
+}
+
+fn write_precomputed_comparisons(
+    precomputed: &PrecomputedComparisons,
+    root_dir: &Path,
+) -> Result<(), BuildPagesError> {
+    for (rel_path, report) in &precomputed.diffs {
+        let dest = root_dir.join(rel_path);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(|err| {
+                BuildPagesError::IoError(format!(
+                    "failed to create comparison directory '{}': {err}",
+                    parent.display()
+                ))
+            })?;
+        }
+        let mut json = serde_json::to_string_pretty(report)
+            .map_err(|err| BuildPagesError::SerializeError(err.to_string()))?;
+        json.push('\n');
+        crate::mutation::atomic_write_file(&dest, json.as_bytes()).map_err(|err| {
+            BuildPagesError::IoError(format!(
+                "failed to write comparison diff '{}': {err}",
+                dest.display()
+            ))
+        })?;
+    }
+
+    let index_dest = root_dir.join(&precomputed.manifest.index_path);
+    if let Some(parent) = index_dest.parent() {
+        fs::create_dir_all(parent).map_err(|err| {
+            BuildPagesError::IoError(format!(
+                "failed to create comparison directory '{}': {err}",
+                parent.display()
+            ))
+        })?;
+    }
+    let mut index_json = serde_json::to_string_pretty(&precomputed.manifest)
+        .map_err(|err| BuildPagesError::SerializeError(err.to_string()))?;
+    index_json.push('\n');
+    crate::mutation::atomic_write_file(&index_dest, index_json.as_bytes()).map_err(|err| {
+        BuildPagesError::IoError(format!(
+            "failed to write comparison manifest '{}': {err}",
+            index_dest.display()
+        ))
+    })?;
+    Ok(())
+}
+
 pub fn write_pages_bundle(project_root: &Path, out: &Path) -> Result<PathBuf, BuildPagesError> {
+    write_pages_bundle_with_options(project_root, out, &BuildPagesOptions::default())
+}
+
+pub fn write_pages_bundle_with_options(
+    project_root: &Path,
+    out: &Path,
+    options: &BuildPagesOptions,
+) -> Result<PathBuf, BuildPagesError> {
     let mut bundle = build_pages_bundle(project_root)?;
+    let precomputed = precompute_comparisons(project_root, &options.compare_refs)?;
+
     let target_file = resolve_model_json_path(out);
     let base_dir = target_file
         .parent()
@@ -399,6 +669,11 @@ pub fn write_pages_bundle(project_root: &Path, out: &Path) -> Result<PathBuf, Bu
     let mut export_assets = MatrixExportAssets::default_paths();
     write_bundled_matrix_exports(&bundle, &mut export_assets, base_dir)?;
     bundle.matrix_exports = Some(export_assets);
+
+    if let Some(comp) = &precomputed {
+        write_precomputed_comparisons(comp, base_dir)?;
+        bundle.comparisons = Some(comp.manifest.clone());
+    }
 
     let json = serialize_pages_bundle(&bundle)?;
 
@@ -416,6 +691,20 @@ pub fn assemble_pages_site(
     project_root: &Path,
     ui_bundle: &Path,
     out_dir: &Path,
+) -> Result<PathBuf, BuildPagesError> {
+    assemble_pages_site_with_options(
+        project_root,
+        ui_bundle,
+        out_dir,
+        &BuildPagesOptions::default(),
+    )
+}
+
+pub fn assemble_pages_site_with_options(
+    project_root: &Path,
+    ui_bundle: &Path,
+    out_dir: &Path,
+    options: &BuildPagesOptions,
 ) -> Result<PathBuf, BuildPagesError> {
     if !ui_bundle.exists() {
         return Err(BuildPagesError::UiBundleError(format!(
@@ -458,6 +747,7 @@ pub fn assemble_pages_site(
     }
 
     let mut bundle = build_pages_bundle(project_root)?;
+    let precomputed = precompute_comparisons(project_root, &options.compare_refs)?;
     let mut export_assets = MatrixExportAssets::default_paths();
 
     let staging = create_staging_dir(&abs_out)?;
@@ -476,6 +766,12 @@ pub fn assemble_pages_site(
 
     write_bundled_matrix_exports(&bundle, &mut export_assets, staging.path())?;
     bundle.matrix_exports = Some(export_assets);
+
+    if let Some(comp) = &precomputed {
+        write_precomputed_comparisons(comp, staging.path())?;
+        bundle.comparisons = Some(comp.manifest.clone());
+    }
+
     let json = serialize_pages_bundle(&bundle)?;
     let model_path = staging.path().join("model.json");
     fs::write(&model_path, json).map_err(|err| {

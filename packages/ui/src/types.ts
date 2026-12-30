@@ -775,6 +775,212 @@ export interface MatrixExportAssets {
   html: string;
 }
 
+export type ChangeKind = "added" | "modified" | "removed";
+
+export type BudgetStateChange =
+  | "unchanged"
+  | "introduced_warning"
+  | "introduced_error"
+  | "resolved_warning"
+  | "resolved_error"
+  | "downgraded_to_warning";
+
+export interface DiffSummary {
+  added: number;
+  modified: number;
+  removed: number;
+  budget_changes: number;
+  introduced_warnings: number;
+  introduced_errors: number;
+  resolved_warnings: number;
+  resolved_errors: number;
+  direct_teams: number;
+  impacted_teams: number;
+}
+
+export interface FieldChange {
+  field: string;
+  before: unknown;
+  after: unknown;
+}
+
+export interface EntityDiff {
+  layer: EntityLayer;
+  kind: EntityKind;
+  id: string;
+  name?: string | null;
+  change: ChangeKind;
+  base_file?: string | null;
+  head_file?: string | null;
+  base_owner?: string | null;
+  head_owner?: string | null;
+  field_changes?: FieldChange[];
+}
+
+export interface NetworkBudgetDelta {
+  kind: "network" | "link";
+  id: string;
+  before_avg_mbps: number | null;
+  after_avg_mbps: number | null;
+  delta_avg_mbps: number;
+  before_peak_mbps: number | null;
+  after_peak_mbps: number | null;
+  delta_peak_mbps: number;
+  before_max_bandwidth_mbps: number | null;
+  after_max_bandwidth_mbps: number | null;
+  before_avg_utilization_pct: number | null;
+  after_avg_utilization_pct: number | null;
+  delta_avg_utilization_pct: number | null;
+  before_peak_utilization_pct: number | null;
+  after_peak_utilization_pct: number | null;
+  delta_peak_utilization_pct: number | null;
+  before_status: CheckStatus | null;
+  after_status: CheckStatus | null;
+  state_change: BudgetStateChange;
+  added_interfaces?: string[];
+  removed_interfaces?: string[];
+}
+
+export interface PowerBudgetDelta {
+  kind: "power_rail" | "power_channel";
+  id: string;
+  mode: string;
+  before_power_w: number | null;
+  after_power_w: number | null;
+  delta_power_w: number;
+  before_current_a: number | null;
+  after_current_a: number | null;
+  delta_current_a: number | null;
+  before_max_power_w: number | null;
+  after_max_power_w: number | null;
+  before_max_current_a: number | null;
+  after_max_current_a: number | null;
+  before_utilization_pct: number | null;
+  after_utilization_pct: number | null;
+  delta_utilization_pct: number | null;
+  before_status: CheckStatus | null;
+  after_status: CheckStatus | null;
+  state_change: BudgetStateChange;
+}
+
+export interface ComputeBudgetDelta {
+  kind: "node" | "compute_partition";
+  node_id: string;
+  partition_id?: string | null;
+  dimension: string;
+  before_demand: number | null;
+  after_demand: number | null;
+  delta_demand: number;
+  before_capacity: number | null;
+  after_capacity: number | null;
+  before_utilization_pct: number | null;
+  after_utilization_pct: number | null;
+  delta_utilization_pct: number | null;
+  before_status: CheckStatus | null;
+  after_status: CheckStatus | null;
+  state_change: BudgetStateChange;
+}
+
+export interface ReprogrammingBudgetDelta {
+  node_id: string;
+  before_image_mb: number | null;
+  after_image_mb: number | null;
+  before_max_time_min: number | null;
+  after_max_time_min: number | null;
+  before_efficiency: number | null;
+  after_efficiency: number | null;
+  before_bottleneck_id?: string | null;
+  after_bottleneck_id?: string | null;
+  before_bottleneck_mbps: number | null;
+  after_bottleneck_mbps: number | null;
+  before_estimated_time_min: number | null;
+  after_estimated_time_min: number | null;
+  delta_estimated_time_min: number | null;
+  before_utilization_pct: number | null;
+  after_utilization_pct: number | null;
+  delta_utilization_pct: number | null;
+  before_status: CheckStatus | null;
+  after_status: CheckStatus | null;
+  state_change: BudgetStateChange;
+}
+
+export interface BudgetDeltas {
+  network: NetworkBudgetDelta[];
+  power: PowerBudgetDelta[];
+  compute: ComputeBudgetDelta[];
+  reprogramming?: ReprogrammingBudgetDelta[];
+}
+
+export interface TeamRef {
+  team_id: string;
+  team_name: string;
+  github_team?: string | null;
+}
+
+export interface DirectEntityChange {
+  layer: EntityLayer;
+  kind: EntityKind;
+  id: string;
+  name?: string | null;
+  change: ChangeKind;
+}
+
+export interface DirectOwnerChange extends TeamRef {
+  changes: DirectEntityChange[];
+}
+
+export type ImpactCategory =
+  | "logical_interface"
+  | "communication"
+  | "network_budget"
+  | "power_topology"
+  | "compute_node"
+  | "allocation";
+
+export interface ImpactReason {
+  category: ImpactCategory;
+  affected_entity_id: string;
+  via_entity_id: string;
+  reason: string;
+}
+
+export interface ImpactedTeam extends TeamRef {
+  reasons: ImpactReason[];
+}
+
+export interface DiffReport {
+  base: string;
+  head: string;
+  base_status: CheckStatus;
+  head_status: CheckStatus;
+  summary: DiffSummary;
+  entities: EntityDiff[];
+  budgets: BudgetDeltas;
+  direct_changes: DirectOwnerChange[];
+  impacted_teams: ImpactedTeam[];
+}
+
+export interface ComparisonPairSummary {
+  id: string;
+  base_ref: string;
+  base_commit?: string | null;
+  head_ref: string;
+  head_commit?: string | null;
+  label: string;
+  diff_path: string;
+  base_schema_version: number;
+  head_schema_version: number;
+  base_status: CheckStatus;
+  head_status: CheckStatus;
+  summary: DiffSummary;
+}
+
+export interface ComparisonManifest {
+  manifest_version: number;
+  index_path: string;
+  pairs: ComparisonPairSummary[];
+}
+
 export interface PagesModelBundle {
   inherited_link_ids?: string[];
   data_element_spans?: Record<string, SourceSpan>;
@@ -784,6 +990,7 @@ export interface PagesModelBundle {
   resolved_diagnostic_routes?: ResolvedDiagnosticRoute[];
   derived_diagnostic_can_rows?: DerivedDiagnosticCanRow[];
   matrix_exports?: MatrixExportAssets;
+  comparisons?: ComparisonManifest | null;
   bundle_version: number;
   schema_version: number;
   project: ProjectMetadata;

@@ -181,7 +181,16 @@ describe("reusable deploy-pages.yml workflow contract", () => {
     expect(inputs.version?.default).toBe("v2.6.0");
     expect(inputs.release_base_url?.type).toBe("string");
     expect(inputs.project_path?.default).toBe(".");
+    expect(inputs.compare?.type).toBe("string");
+    expect(inputs.compare?.default).toBe("auto");
     expect(inputs.runs_on?.default).toBe("ubuntu-latest");
+
+    const checkoutStep = (workflow.jobs?.build?.steps ?? []).find((s) =>
+      (s.uses ?? "").startsWith("actions/checkout@"),
+    );
+    expect(checkoutStep, "missing checkout step in deploy-pages.yml").toBeDefined();
+    expect(String(checkoutStep?.with?.["fetch-depth"] ?? "")).toContain("inputs.compare");
+    expect(String(checkoutStep?.with?.["fetch-depth"] ?? "")).toContain("0");
 
     expect(workflow.permissions).toEqual({
       contents: "read",
@@ -681,6 +690,289 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
         expect(pageErrors).toEqual([]);
         expect(failedResponses).toEqual([]);
         expect(outboundRequests).toEqual([]);
+      } finally {
+        await page.close();
+        if (server) {
+          await server.close();
+        }
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
+
+  it(
+    "assembles multi-version comparisons via deploy-pages.yml against fixture Git tags/branches (auto, none, explicit) and renders in Pages under a sub-path",
+    async () => {
+      const workflow = loadDeployPagesWorkflow();
+      const buildSiteStep = getBuildStep(workflow, "build-site");
+
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-deploy-compare-fixture-"));
+      let server: Awaited<ReturnType<typeof startSubPathStaticServer>> | null = null;
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+
+      const runGit = (cwd: string, args: string[], envExtra?: Record<string, string>) => {
+        execFileSync("git", args, {
+          cwd,
+          encoding: "utf-8",
+          env: envExtra ? { ...process.env, ...envExtra } : process.env,
+        });
+      };
+
+      try {
+        const distDir = path.join(tmpDir, "release-dist");
+        execFileSync(
+          "bash",
+          [
+            path.join(workspaceRoot, "scripts/release/package-pages-ui.sh"),
+            "--version",
+            "v2.6.0",
+            "--dist-dir",
+            path.join(workspaceRoot, "apps/pages/dist"),
+            "--out-dir",
+            distDir,
+          ],
+          { cwd: workspaceRoot, encoding: "utf-8" },
+        );
+        const uiArchive = path.join(distDir, "arction-pages-ui-v2.6.0.tar.gz");
+
+        // Build a fixture Git repo with tags and a branch
+        const repoDir = path.join(tmpDir, "fixture-repo");
+        fs.cpSync(fixtureRoot, repoDir, { recursive: true });
+        runGit(repoDir, ["init", "-b", "main"]);
+        runGit(repoDir, ["config", "user.name", "Arction Test"]);
+        runGit(repoDir, ["config", "user.email", "test@arction.local"]);
+        runGit(repoDir, ["add", "-A"]);
+        runGit(repoDir, ["-c", "commit.gpgsign=false", "commit", "-m", "v1.0.0 baseline"], {
+          GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
+          GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
+        });
+        runGit(repoDir, ["tag", "-a", "v1.0.0", "-m", "v1.0.0"], {
+          GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
+        });
+
+        // Create a release branch and a second tag
+        runGit(repoDir, ["checkout", "-b", "release-v1.1"]);
+        const adasPath = path.join(repoDir, "logical/adas.yaml");
+        const origAdas = fs.readFileSync(adasPath, "utf-8");
+        fs.writeFileSync(adasPath, origAdas.replace("peak_mbps: 20.0", "peak_mbps: 400.0"));
+        runGit(repoDir, ["add", "-A"]);
+        runGit(repoDir, ["-c", "commit.gpgsign=false", "commit", "-m", "v1.1.0"], {
+          GIT_COMMITTER_DATE: "2026-02-01T00:00:00Z",
+          GIT_AUTHOR_DATE: "2026-02-01T00:00:00Z",
+        });
+        runGit(repoDir, ["tag", "-a", "v1.1.0", "-m", "v1.1.0"], {
+          GIT_COMMITTER_DATE: "2026-02-01T00:00:00Z",
+        });
+
+        // Back to main for current revision (with a tag on HEAD that auto should skip)
+        runGit(repoDir, ["checkout", "main"]);
+        fs.writeFileSync(adasPath, origAdas.replace("peak_mbps: 20.0", "peak_mbps: 750.0"));
+        runGit(repoDir, ["add", "-A"]);
+        runGit(repoDir, ["-c", "commit.gpgsign=false", "commit", "-m", "v1.2.0"], {
+          GIT_COMMITTER_DATE: "2026-03-01T00:00:00Z",
+          GIT_AUTHOR_DATE: "2026-03-01T00:00:00Z",
+        });
+        runGit(repoDir, ["tag", "-a", "v1.2.0", "-m", "v1.2.0"], {
+          GIT_COMMITTER_DATE: "2026-03-01T00:00:00Z",
+        });
+
+        // 1. Default compare=auto selects previous tags (v1.1.0, v1.0.0) newest-first and skips HEAD tag v1.2.0
+        const runnerAuto = path.join(tmpDir, "runner-auto");
+        fs.mkdirSync(runnerAuto, { recursive: true });
+        const autoBuilt = runBashStep(
+          buildSiteStep.run!,
+          {
+            RUNNER_TEMP: runnerAuto,
+            ARCTION_CLI: cliBin,
+            ARCTION_UI_BUNDLE: uiArchive,
+            ARCTION_PROJECT_PATH: ".",
+            ARCTION_COMPARE: "auto",
+          },
+          repoDir,
+        );
+        expect(autoBuilt.status, autoBuilt.stderr).toBe(0);
+        const autoSite = autoBuilt.outputs.site_dir;
+        const autoManifest = JSON.parse(
+          fs.readFileSync(path.join(autoSite, "comparisons/index.json"), "utf-8"),
+        ) as { pairs: Array<{ base_ref: string; diff_path: string }> };
+        expect(autoManifest.pairs.map((p) => p.base_ref)).toEqual(["v1.1.0", "v1.0.0"]);
+
+        // 2. compare=none omits comparisons directory completely
+        const runnerNone = path.join(tmpDir, "runner-none");
+        fs.mkdirSync(runnerNone, { recursive: true });
+        const noneBuilt = runBashStep(
+          buildSiteStep.run!,
+          {
+            RUNNER_TEMP: runnerNone,
+            ARCTION_CLI: cliBin,
+            ARCTION_UI_BUNDLE: uiArchive,
+            ARCTION_PROJECT_PATH: ".",
+            ARCTION_COMPARE: "none",
+          },
+          repoDir,
+        );
+        expect(noneBuilt.status, noneBuilt.stderr).toBe(0);
+        expect(fs.existsSync(path.join(noneBuilt.outputs.site_dir, "comparisons"))).toBe(false);
+
+        // 3. Explicit branch + tag list
+        const runnerExplicit = path.join(tmpDir, "runner-explicit");
+        fs.mkdirSync(runnerExplicit, { recursive: true });
+        const explicitBuilt = runBashStep(
+          buildSiteStep.run!,
+          {
+            RUNNER_TEMP: runnerExplicit,
+            ARCTION_CLI: cliBin,
+            ARCTION_UI_BUNDLE: uiArchive,
+            ARCTION_PROJECT_PATH: ".",
+            ARCTION_COMPARE: "release-v1.1, v1.0.0",
+          },
+          repoDir,
+        );
+        expect(explicitBuilt.status, explicitBuilt.stderr).toBe(0);
+        const explicitSite = explicitBuilt.outputs.site_dir;
+        const explicitManifest = JSON.parse(
+          fs.readFileSync(path.join(explicitSite, "comparisons/index.json"), "utf-8"),
+        ) as { pairs: Array<{ base_ref: string }> };
+        expect(explicitManifest.pairs.map((p) => p.base_ref)).toEqual(["release-v1.1", "v1.0.0"]);
+
+        // Serve assembled site under sub-path and verify Version Comparison in Playwright
+        server = await startSubPathStaticServer(explicitSite, "/fixture-repo");
+        const { outboundRequests, failedResponses, pageErrors } = attachPageRequestMonitor(
+          page,
+          server.origin,
+        );
+        await page.goto(server.siteUrl, { waitUntil: "networkidle" });
+        await page.waitForSelector(
+          '[data-testid="communication-topology-view"][data-layout-ready="true"]',
+        );
+        await page.getByRole("tab", { name: "Version Comparison" }).click();
+        const view = page.getByTestId("version-comparison-view");
+        await view.waitFor({ state: "visible" });
+        await page.getByTestId("comparison-budget-deltas").waitFor({ state: "visible" });
+        expect(await view.textContent()).toContain("release-v1.1");
+        await view.getByLabel("Comparison pair").selectOption("v1.0.0");
+        await page.waitForFunction(() => {
+          const el = document.querySelector('[data-testid="comparison-summary"]');
+          return !!el && (el.textContent ?? "").includes("v1.0.0");
+        });
+        expect(failedResponses).toEqual([]);
+        expect(outboundRequests).toEqual([]);
+        expect(pageErrors).toEqual([]);
+      } finally {
+        await page.close();
+        if (server) {
+          await server.close();
+        }
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
+
+  const example3Dir =
+    process.env.ARCTION_EXAMPLE3_DIR ??
+    (fs.existsSync(path.resolve(workspaceRoot, "../ee-arch-example3/arction.yaml"))
+      ? path.resolve(workspaceRoot, "../ee-arch-example3")
+      : undefined);
+
+  it.skipIf(!example3Dir)(
+    "assembles multi-version comparisons via deploy-pages.yml against an explicit commit range from ee-arch-example3 (read-only) and renders in Pages",
+    async () => {
+      const repoDir = example3Dir!;
+      const workflow = loadDeployPagesWorkflow();
+      const buildSiteStep = getBuildStep(workflow, "build-site");
+
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-deploy-example3-"));
+      let server: Awaited<ReturnType<typeof startSubPathStaticServer>> | null = null;
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+
+      try {
+        const distDir = path.join(tmpDir, "release-dist");
+        execFileSync(
+          "bash",
+          [
+            path.join(workspaceRoot, "scripts/release/package-pages-ui.sh"),
+            "--version",
+            "v2.6.0",
+            "--dist-dir",
+            path.join(workspaceRoot, "apps/pages/dist"),
+            "--out-dir",
+            distDir,
+          ],
+          { cwd: workspaceRoot, encoding: "utf-8" },
+        );
+        const uiArchive = path.join(distDir, "arction-pages-ui-v2.6.0.tar.gz");
+
+        const runnerTemp = path.join(tmpDir, "runner-example3");
+        fs.mkdirSync(runnerTemp, { recursive: true });
+        // Explicit commit range covering diagnostics -> reprogramming budget -> TSN, plus cross-schema v1 baseline 50fcaf9
+        const built = runBashStep(
+          buildSiteStep.run!,
+          {
+            RUNNER_TEMP: runnerTemp,
+            ARCTION_CLI: cliBin,
+            ARCTION_UI_BUNDLE: uiArchive,
+            ARCTION_PROJECT_PATH: ".",
+            ARCTION_COMPARE: "5ccb288..e4b1225, 50fcaf9",
+          },
+          repoDir,
+        );
+        expect(built.status, built.stderr).toBe(0);
+
+        const siteDir = built.outputs.site_dir;
+        const manifest = JSON.parse(
+          fs.readFileSync(path.join(siteDir, "comparisons/index.json"), "utf-8"),
+        ) as {
+          pairs: Array<{
+            id: string;
+            base_ref: string;
+            base_schema_version: number;
+            head_schema_version: number;
+            diff_path: string;
+          }>;
+        };
+        expect(manifest.pairs.map((p) => p.base_ref)).toEqual(["7c2202c", "5ccb288", "50fcaf9"]);
+        const crossSchemaPair = manifest.pairs.find((p) => p.base_ref === "50fcaf9");
+        expect(crossSchemaPair?.base_schema_version).toBe(1);
+        expect(crossSchemaPair?.head_schema_version).toBe(2);
+
+        // Serve assembled site under sub-path and verify switching pairs in Playwright
+        server = await startSubPathStaticServer(siteDir, "/ee-arch-example3");
+        const { requestedUrls, outboundRequests, failedResponses, pageErrors } =
+          attachPageRequestMonitor(page, server.origin);
+
+        await page.goto(server.siteUrl, { waitUntil: "networkidle" });
+        await page.waitForSelector(
+          '[data-testid="communication-topology-view"][data-layout-ready="true"]',
+        );
+
+        await page.getByRole("tab", { name: "Version Comparison" }).click();
+        const view = page.getByTestId("version-comparison-view");
+        await view.waitFor({ state: "visible" });
+        await page.getByTestId("comparison-entity-changes").waitFor({ state: "visible" });
+
+        // Pair 0 (7c2202c -> current): TSN additions
+        expect(await view.textContent()).toContain("tsn_stream");
+
+        // Pair 1 (5ccb288 -> current): Reprogramming Budget additions/deltas
+        await view.getByLabel("Comparison pair").selectOption("5ccb288");
+        await page.waitForFunction(() => {
+          const el = document.querySelector('[data-testid="comparison-budget-deltas"]');
+          return !!el && (el.textContent ?? "").includes("Reprogramming Budget");
+        });
+
+        // Pair 2 (50fcaf9 -> current): Cross-schema v1 -> v2
+        await view.getByLabel("Comparison pair").selectOption("50fcaf9");
+        await page.waitForFunction(() => {
+          const el = document.querySelector('[data-testid="comparison-summary"]');
+          return !!el && (el.textContent ?? "").includes("Schema v1 → v2");
+        });
+
+        expect(requestedUrls.some((u) => u.endsWith(".wasm"))).toBe(false);
+        expect(failedResponses).toEqual([]);
+        expect(outboundRequests).toEqual([]);
+        expect(pageErrors).toEqual([]);
       } finally {
         await page.close();
         if (server) {

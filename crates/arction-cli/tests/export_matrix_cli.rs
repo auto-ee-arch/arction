@@ -1,3 +1,6 @@
+#[path = "../../../tests/auto_pack_fixture.rs"]
+mod fixture;
+use fixture::{auto_pack_project, copy_dir_recursive};
 use flate2::read::DeflateDecoder;
 use flate2::Crc;
 use serde_json::Value;
@@ -474,4 +477,690 @@ fn cli_export_matrix_rejects_unknown_network_and_filters_example3_diagnostics_ac
         full_tester_line, can_tester_line,
         "filtered tester row must report filtered target count rather than all project targets"
     );
+}
+
+fn after_label(text: &str) -> &str {
+    let mut chars = text.strip_prefix('"').unwrap().chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next().unwrap();
+            }
+            '"' => return chars.as_str(),
+            _ => {}
+        }
+    }
+    panic!("unterminated label")
+}
+
+fn check_dbc(text: &str) {
+    let mut signals = std::collections::BTreeSet::new();
+    let mut messages = BTreeMap::new();
+    let mut current = None;
+    let mut nodes = vec![];
+    for line in text.lines().filter(|l| !l.is_empty()) {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        match fields[0] {
+            "VERSION" | "NS_" | "BS_:" => {}
+            "BU_:" => nodes.extend_from_slice(&fields[1..]),
+            "BO_" => {
+                let id = fields[1].parse::<u32>().unwrap();
+                assert!(id <= 2047 || (0x80000000..=0x9fffffff).contains(&id));
+                assert!(fields[2].ends_with(':') && nodes.contains(&fields[4]));
+                let bits = fields[3].parse::<usize>().unwrap() * 8;
+                assert!(bits <= 512 && messages.insert(id, bits).is_none());
+                current = Some(id);
+            }
+            "SG_" => {
+                assert!(signals.insert((current.unwrap(), fields[1])));
+                assert_eq!(fields[2], ":");
+                let (position, order) = fields[3].split_once('@').unwrap();
+                assert!(matches!(order, "1+" | "1-" | "0+" | "0-"));
+                let (start, len) = position.split_once('|').unwrap();
+                let mut bit = start.parse::<usize>().unwrap();
+                for _ in 0..len.parse::<usize>().unwrap() {
+                    assert!(bit < messages[&current.unwrap()]);
+                    bit = if order.starts_with('1') {
+                        bit + 1
+                    } else if bit % 8 == 0 {
+                        bit + 15
+                    } else {
+                        bit - 1
+                    };
+                }
+                for receiver in fields.last().unwrap().split(',') {
+                    assert!(nodes.contains(&receiver));
+                }
+            }
+            "VAL_" => {
+                assert!(signals.contains(&(fields[1].parse().unwrap(), fields[2])));
+                let mut values = line
+                    .strip_suffix(';')
+                    .unwrap()
+                    .splitn(4, ' ')
+                    .nth(3)
+                    .unwrap();
+                loop {
+                    let (key, label) = values.split_once(' ').unwrap();
+                    key.parse::<i128>().unwrap();
+                    let rest = after_label(label);
+                    if rest.is_empty() {
+                        break;
+                    }
+                    values = rest.strip_prefix(' ').unwrap();
+                }
+            }
+            "BA_" | "BA_DEF_" => {
+                assert!(line.ends_with(';'));
+                if fields.get(2) == Some(&"BO_") {
+                    assert!(messages.contains_key(&fields[3].parse::<u32>().unwrap()));
+                }
+            }
+            _ => panic!("invalid DBC line {line}"),
+        }
+    }
+    assert!(!messages.is_empty());
+}
+
+#[test]
+fn export_dbc_bus() {
+    let out = run_cli(&[
+        "export-matrix",
+        golden_dir().join("matrix-fixture").to_str().unwrap(),
+        "--format",
+        "dbc",
+        "--network",
+        "net-canfd",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dbc = String::from_utf8(out.stdout).unwrap();
+    check_dbc(&dbc);
+    assert_eq!(dbc, include_str!("golden/net-canfd.dbc"));
+}
+
+#[test]
+fn export_extended_motorola_can() {
+    let dir = TempDir::new().unwrap();
+    copy_dir_recursive(&golden_dir().join("matrix-fixture"), dir.path());
+    let file = dir.path().join("communication/matrix.yaml");
+    let yaml = fs::read_to_string(&file)
+        .unwrap()
+        .replace(
+            "0x100\n    id_format: standard",
+            "0x12345\n    id_format: extended",
+        )
+        .replace("fd: true", "fd: false")
+        .replace("brs: true", "brs: false")
+        .replacen("little_endian", "big_endian", 1);
+    fs::write(file, yaml).unwrap();
+    let out = run_cli(&[
+        "export-matrix",
+        dir.path().to_str().unwrap(),
+        "--format",
+        "dbc",
+        "--network",
+        "net-canfd",
+    ]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    check_dbc(&text);
+    assert!(text.contains("BO_ 2147558213 frame_radar: 8 node_radar"));
+    assert!(text.contains(" SG_ de_radar_dist : 7|16@0+"));
+    assert!(!text.contains("CANFD_BRS"));
+}
+
+#[test]
+fn export_example3_dbc_per_bus() {
+    let builtin = auto_pack_project();
+    for project in std::iter::once(builtin.path().to_path_buf()).chain(example3_dir()) {
+        let temp = TempDir::new().unwrap();
+        let dir = temp.path().join("buses");
+        let out = run_cli(&[
+            "export-matrix",
+            project.to_str().unwrap(),
+            "--format",
+            "dbc",
+            "--out",
+            dir.to_str().unwrap(),
+        ]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(dir.read_dir().unwrap().count(), 2);
+        for filename in ["net-canfd-front.dbc", "net-canfd-rear.dbc"] {
+            let text = fs::read_to_string(dir.join(filename)).unwrap();
+            check_dbc(&text);
+            assert_eq!(
+                text,
+                fs::read_to_string(golden_dir().join(filename)).unwrap()
+            );
+        }
+    }
+}
+
+fn check_ldf(text: &str) {
+    let mut stack = vec![];
+    let mut frames = BTreeMap::new();
+    let mut signals = BTreeMap::new();
+    let mut encodings = std::collections::BTreeSet::new();
+    let mut slaves = BTreeMap::new();
+    let mut nads = std::collections::BTreeSet::new();
+    let mut slots = 0;
+    assert!(text.starts_with("LIN_description_file;"));
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if line.starts_with("//") {
+            continue;
+        }
+        let parts = line
+            .trim_end_matches(';')
+            .split([' ', ':', ','])
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+        if line.ends_with('{') {
+            if stack.first() == Some(&"Frames") {
+                assert!(parts[1].parse::<u8>().unwrap() <= 59);
+                let bytes = parts[3].parse::<usize>().unwrap();
+                assert!((1..=8).contains(&bytes));
+                assert!(frames.insert(parts[0], bytes).is_none());
+            }
+            if stack.first() == Some(&"Node_attributes") {
+                assert_eq!(slaves.get(parts[0]), Some(&0));
+            }
+            if stack.first() == Some(&"Signal_encoding_types") {
+                assert!(encodings.insert(parts[0]));
+            }
+            stack.push(parts[0]);
+        } else if line == "}" {
+            stack.pop().unwrap();
+        } else {
+            assert!(line.ends_with(';'));
+            match stack.first().copied() {
+                Some("Nodes") if parts[0] == "Slaves" => {
+                    for &slave in &parts[1..] {
+                        slaves.insert(slave, 0);
+                    }
+                }
+                Some("Node_attributes") => {
+                    let flags = slaves.get_mut(stack[1]).unwrap();
+                    assert_eq!(parts[1], "=");
+                    match parts[0] {
+                        "LIN_protocol" => {
+                            assert_eq!(parts[2], r#""1.3""#);
+                            *flags |= 1;
+                        }
+                        "configured_NAD" => {
+                            let nad = parts[2].parse::<u8>().unwrap();
+                            assert!((1..=125).contains(&nad) && nads.insert(nad));
+                            *flags |= 2;
+                        }
+                        _ => panic!("unexpected slave attribute"),
+                    }
+                }
+                Some("Signals") => {
+                    assert!(parts.len() >= 5);
+                    signals.insert(parts[0], parts[1].parse::<usize>().unwrap());
+                }
+                Some("Frames") => assert!(
+                    parts[1].parse::<usize>().unwrap() + signals[parts[0]] <= 8 * frames[stack[1]]
+                ),
+                Some("Schedule_tables") => {
+                    assert!(frames.contains_key(parts[0]));
+                    assert_eq!(parts[1], "delay");
+                    assert!(parts[2].parse::<f64>().unwrap() > 0.);
+                    assert_eq!(parts[3], "ms");
+                    slots += 1;
+                }
+                Some("Signal_encoding_types") => {
+                    let mut fields = line
+                        .strip_suffix(';')
+                        .unwrap()
+                        .splitn(if parts[0] == "logical_value" { 3 } else { 6 }, ", ");
+                    let mode = fields.next().unwrap();
+                    let lo = fields.next().unwrap().parse::<u16>().unwrap();
+                    if mode == "physical_value" {
+                        assert!(lo <= fields.next().unwrap().parse::<u16>().unwrap());
+                        for _ in 0..2 {
+                            assert!(fields.next().unwrap().parse::<f64>().unwrap().is_finite());
+                        }
+                    } else {
+                        assert_eq!(mode, "logical_value");
+                    }
+                    assert!(after_label(fields.next().unwrap()).is_empty());
+                }
+                Some("Signal_representation") => {
+                    assert!(encodings.contains(parts[0]) && signals.contains_key(parts[1]))
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(!slaves.is_empty() && slaves.values().all(|flags| *flags == 3));
+    assert!(stack.is_empty() && slots > 0);
+}
+
+#[test]
+fn export_lin_schedule() {
+    let builtin = auto_pack_project();
+    for (project, network) in [
+        (Some(builtin.path().to_path_buf()), "net-lin-latch"),
+        (Some(golden_dir().join("matrix-fixture")), "net-lin"),
+        (example3_dir(), "net-lin-latch"),
+    ] {
+        let Some(project) = project else { continue };
+        let out = run_cli(&[
+            "export-matrix",
+            project.to_str().unwrap(),
+            "--format",
+            "ldf",
+            "--network",
+            network,
+        ]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = String::from_utf8(out.stdout).unwrap();
+        check_ldf(&text);
+        if network == "net-lin-latch" {
+            assert_eq!(text, include_str!("golden/net-lin-latch.ldf"));
+        } else {
+            assert!(text.contains("frame_latch delay 20 ms;"));
+        }
+    }
+}
+
+#[test]
+fn export_pages_bus_manifest() {
+    let dir = TempDir::new().unwrap();
+    let out = run_cli(&[
+        "build-pages",
+        golden_dir().join("matrix-fixture").to_str().unwrap(),
+        "--out",
+        dir.path().to_str().unwrap(),
+    ]);
+    assert!(out.status.success());
+    let json: Value =
+        serde_json::from_slice(&fs::read(dir.path().join("model.json")).unwrap()).unwrap();
+    assert_eq!(
+        json["matrix_exports"]["buses"],
+        serde_json::json!(["exports/net-canfd.dbc", "exports/net-lin.ldf"])
+    );
+    check_dbc(&fs::read_to_string(dir.path().join("exports/net-canfd.dbc")).unwrap());
+    check_ldf(&fs::read_to_string(dir.path().join("exports/net-lin.ldf")).unwrap());
+}
+
+#[test]
+fn export_dbc_keeps_distinct_slug_ids_after_normalization() {
+    let dir = TempDir::new().unwrap();
+    copy_dir_recursive(&golden_dir().join("matrix-fixture"), dir.path());
+    let file = dir.path().join("communication/matrix.yaml");
+    let yaml = fs::read_to_string(&file).unwrap().replace(
+        "  - id: frame-latch",
+        "  - id: frame_radar
+    name: Second Radar
+    network: net-canfd
+    pdu: pdu-radar
+    can_id: 0x101
+    id_format: extended
+    fd: true
+    brs: false
+    length_bytes: 8
+    send_type: event
+    transmitter: node_ccu
+  - id: frame-latch",
+    );
+    fs::write(
+        dir.path().join("physical/nodes/extra.yaml"),
+        "nodes: [{id: node_ccu, name: Extra, kind: ecu, domain: domain-platform}]",
+    )
+    .unwrap();
+    fs::write(
+        file,
+        yaml.replacen("fd: true", "fd: false", 1)
+            .replace("brs: true", "brs: false"),
+    )
+    .unwrap();
+    let text = bus_text(&dir, "dbc").unwrap();
+    assert!(text.contains(r#"BA_ "VFrameFormat" BO_ 256 0;"#));
+    assert!(
+        text.contains("BO_ 2147483905 frame_radar_2: 8 node_ccu_2"),
+        "{text}"
+    );
+    assert!(text.contains("BA_ \"VFrameFormat\" BO_ 2147483905 15;"));
+}
+
+#[test]
+fn export_single_matching_bus_to_named_file_and_reject_wrong_protocol() {
+    let dir = TempDir::new().unwrap();
+    let target = dir.path().join("custom.ldf");
+    let project = golden_dir().join("matrix-fixture");
+    let args = [
+        "export-matrix",
+        project.to_str().unwrap(),
+        "--format",
+        "ldf",
+        "--out",
+        target.to_str().unwrap(),
+    ];
+    assert!(run_cli(&args).status.success());
+    let saved = fs::read_to_string(&target).unwrap();
+    check_ldf(&saved);
+    let mut invalid = args.to_vec();
+    invalid.extend(["--network", "net-canfd"]);
+    assert!(!run_cli(&invalid).status.success());
+    assert_eq!(fs::read_to_string(target).unwrap(), saved);
+}
+
+#[test]
+fn export_replaces_hard_links_without_modifying_sources() {
+    for (command, output, target) in [
+        ("export-matrix", "one.dbc", "one.dbc"),
+        ("export-matrix", "dir", "dir/net-canfd.dbc"),
+        ("build-pages", "dir", "dir/exports/net-canfd.dbc"),
+        ("build-pages", "dir", "dir/exports/communication-matrix.csv"),
+    ] {
+        let dir = TempDir::new().unwrap();
+        copy_dir_recursive(&golden_dir().join("matrix-fixture"), dir.path());
+        let src = dir.path().join("communication/matrix.yaml");
+        let before = fs::read(&src).unwrap();
+        let dst = dir.path().join(target);
+        fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        fs::hard_link(&src, &dst).unwrap();
+        let path = dir.path().join(output);
+        let mut args = vec![
+            command,
+            dir.path().to_str().unwrap(),
+            "--out",
+            path.to_str().unwrap(),
+        ];
+        if command == "export-matrix" {
+            args.extend(["--format", "dbc"]);
+        }
+        assert!(run_cli(&args).status.success());
+        assert!(fs::read(src).unwrap() == before, "{target}");
+        assert!(fs::read(dst).unwrap() != before);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn export_follows_safe_symlinks_only() {
+    use std::os::unix::fs::symlink;
+    let dir = TempDir::new().unwrap();
+    let project = golden_dir().join("matrix-fixture");
+    for format in ["csv", "xlsx", "html"] {
+        let link = dir.path().join(format!("latest.{format}"));
+        let args = [
+            "export-matrix",
+            project.to_str().unwrap(),
+            "--format",
+            format,
+            "--out",
+            link.to_str().unwrap(),
+        ];
+        for (target, ok) in [("artifact.csv", true), ("source.yaml", false)] {
+            let file = dir.path().join(target);
+            fs::write(&file, "original").unwrap();
+            symlink(target, &link).unwrap();
+            assert_eq!(run_cli(&args).status.success(), ok);
+            assert!(link.is_symlink());
+            assert_eq!(fs::read(file).unwrap() != b"original", ok);
+            fs::remove_file(&link).unwrap();
+        }
+    }
+}
+fn variant(matrix: &[(&str, &str)], logical: &[(&str, &str)]) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    copy_dir_recursive(&golden_dir().join("matrix-fixture"), dir.path());
+    for (name, changes) in [
+        ("communication/matrix.yaml", matrix),
+        ("logical/all.yaml", logical),
+    ] {
+        let file = dir.path().join(name);
+        let mut yaml = fs::read_to_string(&file).unwrap();
+        for (old, new) in changes {
+            assert!(yaml.contains(old), "{old}");
+            yaml = yaml.replacen(old, new, 1);
+        }
+        fs::write(file, yaml).unwrap();
+    }
+    dir
+}
+
+fn bus_text(dir: &TempDir, format: &str) -> Result<String, String> {
+    let out = run_cli(&[
+        "export-matrix",
+        dir.path().to_str().unwrap(),
+        "--format",
+        format,
+    ]);
+    if out.status.success() {
+        Ok(String::from_utf8(out.stdout).unwrap())
+    } else {
+        Err(String::from_utf8(out.stderr).unwrap())
+    }
+}
+
+#[test]
+fn motorola_preserves_the_exact_linear_bit_set() {
+    for (start, len, msb) in [
+        (0, 2, Some(1)),
+        (2, 4, Some(5)),
+        (8, 16, Some(15)),
+        (6, 4, None),
+        (0, 12, None),
+    ] {
+        let dir = variant(
+            &[(
+                "start_bit: 0, byte_order: little_endian",
+                &format!("start_bit: {start}, byte_order: big_endian"),
+            )],
+            &[("length_bits: 16", &format!("length_bits: {len}"))],
+        );
+        let result = bus_text(&dir, "dbc");
+        if let Some(bit) = msb {
+            assert!(result
+                .unwrap()
+                .contains(&format!("de_radar_dist : {bit}|{len}@0+")));
+        } else {
+            assert!(result.unwrap_err().contains("de-radar-dist"));
+        }
+    }
+}
+
+#[test]
+fn ldf_distinguishes_arrays() {
+    for (kind, len, order) in [
+        ("opaque", 32, "little_endian"),
+        ("uint", 17, "little_endian"),
+        ("uint", 16, "big_endian"),
+    ] {
+        let dir = variant(
+            &[
+                (
+                    "de-latch-pos, start_bit: 0, byte_order: little_endian",
+                    &format!("de-latch-pos, start_bit: 0, byte_order: {order}"),
+                ),
+                ("length_bytes: 2", "length_bytes: 4"),
+                ("length_bytes: 2", "length_bytes: 4"),
+            ],
+            &[(
+                "type: uint\n        length_bits: 8",
+                &format!("type: {kind}\n        length_bits: {len}"),
+            )],
+        );
+        let result = bus_text(&dir, "ldf");
+        if kind == "opaque" {
+            let text = result.unwrap();
+            assert!(text.contains("de_latch_pos: 32, {0, 0, 0, 0},"));
+            assert!(!text.contains("enc_de_latch_pos"));
+        } else {
+            assert!(result.unwrap_err().contains("de-latch-pos"));
+        }
+    }
+}
+
+#[test]
+fn lin_frame_id_boundary() {
+    for id in 59..=63 {
+        let dir = variant(&[("frame_id: 16", &format!("frame_id: {id}"))], &[]);
+        let result = bus_text(&dir, "ldf");
+        if id == 59 {
+            assert!(result.unwrap().contains("frame_latch: 59,"));
+        } else {
+            let err = result.unwrap_err();
+            assert!(
+                err.contains("frame-latch") && err.contains("net-lin"),
+                "{err}"
+            );
+        }
+    }
+}
+
+#[test]
+fn lin_schedule_base() {
+    let dir = variant(
+        &[(
+            "delay_ms: 20}",
+            "delay_ms: 7.5}\n      - {frame: frame-latch, delay_ms: 10}",
+        )],
+        &[],
+    );
+    let text = bus_text(&dir, "ldf").unwrap();
+    assert!(text.contains("Master: node_zcu, 2.5 ms, 0 ms;"));
+    assert!(text.contains("frame_latch delay 7.5 ms;\n        frame_latch delay 10 ms;"));
+    let dir = variant(&[("delay_ms: 20", "delay_ms: 0.0001")], &[]);
+    assert!(bus_text(&dir, "ldf").unwrap_err().contains("sched-latch"));
+}
+
+#[test]
+fn enum_keys() {
+    for (fmt, id, old, bad) in [
+        (
+            "dbc",
+            "de-radar-dist",
+            r#"enum: {"0": Idle, "1": Track, "2": Hold}"#,
+            "65536",
+        ),
+        ("ldf", "de-latch-pos", "max: 1", "256"),
+    ] {
+        for key in ["no", bad, "1\\n2", "1"] {
+            let dir = variant(&[], &[(old, &format!("enum: {{\"{key}\": Active}}"))]);
+            let result = bus_text(&dir, fmt);
+            if key == "1" {
+                assert!(result.unwrap().contains("\"Active\""));
+            } else {
+                assert!(result.unwrap_err().contains(id));
+            }
+        }
+    }
+}
+
+#[test]
+fn pages_skips_unsupported_bus() {
+    let dir = variant(&[("frame_id: 16", "frame_id: 60")], &[]);
+    let outdir = TempDir::new().unwrap();
+    let out = run_cli(&[
+        "build-pages",
+        dir.path().to_str().unwrap(),
+        "--out",
+        outdir.path().to_str().unwrap(),
+    ]);
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("net-lin"));
+    let model: Value =
+        serde_json::from_slice(&fs::read(outdir.path().join("model.json")).unwrap()).unwrap();
+    assert_eq!(
+        model["matrix_exports"]["buses"],
+        serde_json::json!(["exports/net-canfd.dbc"])
+    );
+}
+
+#[test]
+fn reject_unknown_signal_type() {
+    let dir = variant(&[], &[("type: uint", "type: arbitrary")]);
+    assert!(bus_text(&dir, "dbc").unwrap_err().contains("de-radar-dist"));
+}
+
+#[test]
+fn ldf_repeated_mapping() {
+    let dir = variant(
+        &[
+            (
+                "schedule_tables:",
+                r#"  - id: a-b
+    name: Second latch frame
+    network: net-lin
+    pdu: pdu-latch
+    frame_id: 17
+    length_bytes: 2
+    publisher: node-zcu
+  - id: a_b
+    name: Third latch frame
+    network: net-lin
+    pdu: pdu-latch
+    frame_id: 18
+    length_bytes: 2
+    publisher: node-zcu
+schedule_tables:"#,
+            ),
+            (
+                "delay_ms: 20}",
+                "delay_ms: 20}\n      - {frame: a_b, delay_ms: 10}",
+            ),
+        ],
+        &[],
+    );
+    let text = bus_text(&dir, "ldf").unwrap();
+    assert!(text.contains("a_b_2 delay 10 ms;"));
+    assert!(text.contains("a_b_2: 18, node_zcu, 2 {\n        de_latch_pos_3, 0;"));
+}
+
+#[test]
+fn validators_reject_broken_references() {
+    let dbc = include_str!("golden/net-canfd.dbc");
+    for broken in [
+        dbc.replace("VAL_ 256 de_radar_dist", "VAL_ 256 missing"),
+        dbc.replace("0 \"Idle\"", "x \"Idle\""),
+        dbc.replace("0 \"Idle\"", "0"),
+    ] {
+        assert!(
+            std::panic::catch_unwind(|| check_dbc(&broken)).is_err(),
+            "{broken}"
+        );
+    }
+    let ldf = include_str!("golden/net-lin-latch.ldf");
+    let start = ldf.find("Node_attributes").unwrap();
+    let end = ldf.find("Schedule_tables").unwrap();
+    for broken in [
+        ldf.replace(&ldf[start..end], ""),
+        ldf.replace(&ldf[start..end], "Node_attributes {\n}\n"),
+        ldf.replace("node_latch {", "unknown {"),
+        ldf.replace("enc_de_latch_target:", "missing:"),
+        ldf.replace("physical_value, 0", "logical_value, x"),
+        ldf.replace("physical_value, 0, 1000, 0.1, 0, \"%\"", "logical_value, 1"),
+    ] {
+        assert!(
+            std::panic::catch_unwind(|| check_ldf(&broken)).is_err(),
+            "{broken}"
+        );
+    }
+}
+
+#[test]
+fn ldf_requires_schedule() {
+    let dir=variant(&[("schedule_tables:\n  - id: sched-latch\n    name: Latch Schedule\n    network: net-lin\n    slots:\n      - {frame: frame-latch, delay_ms: 20}","schedule_tables: []")],&[]);
+    assert!(bus_text(&dir, "ldf").unwrap_err().contains("ScheduleTable"));
+}
+
+#[test]
+fn ldf_requires_receiver() {
+    let dir=variant(&[("de-latch-pos, start_bit: 0, byte_order: little_endian}","de-latch-pos, start_bit: 0, byte_order: little_endian}\n      - {element: de-ctrl-mode, start_bit: 8, byte_order: little_endian}")],&[]);
+    assert!(bus_text(&dir, "ldf").unwrap_err().contains("de-ctrl-mode"));
 }

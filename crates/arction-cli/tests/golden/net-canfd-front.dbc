@@ -1,0 +1,38 @@
+VERSION ""
+
+NS_ :
+
+BS_:
+
+BU_: node_front_lighting node_front_radar node_inverter_ecu node_zcu_front
+
+BO_ 256 frame_front_radar: 64 node_front_radar
+ SG_ if_front_radar_tracks : 0|512@1+ (1,0) [0|0] "" node_zcu_front
+
+BO_ 258 frame_headlamps: 64 node_zcu_front
+ SG_ if_headlamp_matrix_cmd : 0|512@1+ (1,0) [0|0] "" node_front_lighting
+
+BO_ 259 frame_inverter_status: 64 node_inverter_ecu
+ SG_ de_motor_torque : 0|16@1- (0.1,0) [-1200|1200] "N·m" node_zcu_front
+ SG_ de_inverter_temperature : 16|8@1+ (1,-40) [-40|180] "°C" node_zcu_front
+
+BO_ 260 frame_motion_request: 48 node_zcu_front
+ SG_ if_motion_request : 0|384@1+ (1,0) [0|0] "" node_inverter_ecu
+
+BO_ 261 frame_power_limit: 8 node_zcu_front
+ SG_ if_vcu_power_limit : 0|64@1+ (1,0) [0|0] "" node_inverter_ecu
+
+BA_DEF_ "BusType" STRING ;
+BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","StandardCAN_FD","ExtendedCAN_FD";
+BA_DEF_ BO_ "CANFD_BRS" ENUM "0","1";
+BA_ "BusType" "CAN FD";
+BA_ "VFrameFormat" BO_ 256 14;
+BA_ "CANFD_BRS" BO_ 256 1;
+BA_ "VFrameFormat" BO_ 258 14;
+BA_ "CANFD_BRS" BO_ 258 1;
+BA_ "VFrameFormat" BO_ 259 14;
+BA_ "CANFD_BRS" BO_ 259 1;
+BA_ "VFrameFormat" BO_ 260 14;
+BA_ "CANFD_BRS" BO_ 260 1;
+BA_ "VFrameFormat" BO_ 261 14;
+BA_ "CANFD_BRS" BO_ 261 1;

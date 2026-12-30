@@ -70,6 +70,7 @@ function resolveMatrixExportAssets(
   baseUrl: string,
 ): MatrixExportAssets {
   return {
+    buses: assets.buses?.map((path) => resolveExportAssetHref(path, baseUrl)),
     csv: resolveExportAssetHref(assets.csv, baseUrl),
     xlsx: resolveExportAssetHref(assets.xlsx, baseUrl),
     html: resolveExportAssetHref(assets.html, baseUrl),

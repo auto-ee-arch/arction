@@ -1,0 +1,34 @@
+VERSION ""
+
+NS_ :
+
+BS_:
+
+BU_: node_bms_ecu node_rear_body_module node_rear_radar node_zcu_rear
+
+BO_ 257 frame_rear_radar: 64 node_rear_radar
+ SG_ if_rear_radar_tracks : 0|512@1+ (1,0) [0|0] "" node_zcu_rear
+
+BO_ 262 frame_battery: 64 node_bms_ecu
+ SG_ if_bms_cell_status : 0|512@1+ (1,0) [0|0] "" node_zcu_rear
+
+BO_ 263 frame_rear_access: 32 node_zcu_rear
+ SG_ de_tailgate_command : 0|2@1+ (1,0) [0|0] "" node_rear_body_module
+ SG_ de_rear_lock : 2|1@1+ (1,0) [0|0] "" node_rear_body_module
+
+BO_ 264 frame_latch_request: 2 node_zcu_rear
+ SG_ de_latch_target : 0|10@1+ (0.1,0) [0|100] "%" node_rear_body_module
+
+BA_DEF_ "BusType" STRING ;
+BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","StandardCAN_FD","ExtendedCAN_FD";
+BA_DEF_ BO_ "CANFD_BRS" ENUM "0","1";
+BA_ "BusType" "CAN FD";
+BA_ "VFrameFormat" BO_ 257 14;
+BA_ "CANFD_BRS" BO_ 257 1;
+BA_ "VFrameFormat" BO_ 262 14;
+BA_ "CANFD_BRS" BO_ 262 1;
+BA_ "VFrameFormat" BO_ 263 14;
+BA_ "CANFD_BRS" BO_ 263 1;
+BA_ "VFrameFormat" BO_ 264 14;
+BA_ "CANFD_BRS" BO_ 264 1;
+VAL_ 263 de_tailgate_command 0 "Idle" 1 "Open" 2 "Close" 3 "Stop";

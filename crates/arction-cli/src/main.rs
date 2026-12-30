@@ -149,7 +149,7 @@ enum Commands {
         #[arg(long)]
         target_file: Option<String>,
     },
-    /// Export the derived Communication Matrix to CSV, multi-sheet XLSX, or self-contained HTML
+    /// Export the derived Communication Matrix to CSV, XLSX, HTML, per-bus DBC or LDF
     ExportMatrix {
         /// Path to the Architecture Project root directory
         #[arg(default_value = ".")]
@@ -159,7 +159,7 @@ enum Commands {
         #[arg(long, value_enum)]
         format: MatrixFormatArg,
 
-        /// Output file path (writes to stdout when omitted)
+        /// File or directory (all DBC/LDF buses require a directory). Single file defaults to stdout.
         #[arg(short, long)]
         out: Option<PathBuf>,
 
@@ -207,6 +207,8 @@ enum MatrixFormatArg {
     Csv,
     Xlsx,
     Html,
+    Dbc,
+    Ldf,
 }
 
 impl From<MatrixFormatArg> for MatrixExportFormat {
@@ -215,6 +217,8 @@ impl From<MatrixFormatArg> for MatrixExportFormat {
             MatrixFormatArg::Csv => Self::Csv,
             MatrixFormatArg::Xlsx => Self::Xlsx,
             MatrixFormatArg::Html => Self::Html,
+            MatrixFormatArg::Dbc => Self::Dbc,
+            MatrixFormatArg::Ldf => Self::Ldf,
         }
     }
 }

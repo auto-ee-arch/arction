@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PagesModelBundle } from "@arction/ui";
+import { ExportMatrixModal } from "../src/ExportMatrixModal";
 import { App } from "../src/App";
-import type { DesktopProjectSnapshot } from "../src/ipc";
+import type { DesktopProjectSnapshot, MatrixExportFormat } from "../src/ipc";
 import { createMockDesktopBackend } from "./mockBackend";
 
 afterEach(() => {
@@ -129,7 +130,7 @@ describe("Desktop Communication Matrix Export", () => {
   it("exposes Export Matrix… in the Communication Matrix toolbar and exports CSV, XLSX, and HTML via IPC with save-location selection", async () => {
     const snapshot = createV2Snapshot();
     const pickMatrixExportPath = vi.fn(async () => "/exports/vehicle-matrix.xlsx");
-    const exportMatrix = vi.fn(async (format: "csv" | "xlsx" | "html", outputPath: string) => ({
+    const exportMatrix = vi.fn(async (format: MatrixExportFormat, outputPath: string) => ({
       output_path: outputPath,
       format,
       bytes_written: 4096,
@@ -164,7 +165,7 @@ describe("Desktop Communication Matrix Export", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: /browse/i }));
 
     await waitFor(() => {
-      expect(pickMatrixExportPath).toHaveBeenCalledWith("xlsx", "communication-matrix.xlsx");
+      expect(pickMatrixExportPath).toHaveBeenCalledWith("xlsx", { mode: "file", filename: "communication-matrix.xlsx" });
       expect((within(dialog).getByLabelText(/save path/i) as HTMLInputElement).value).toBe(
         "/exports/vehicle-matrix.xlsx",
       );
@@ -276,4 +277,31 @@ describe("Desktop Communication Matrix Export", () => {
       expect(screen.queryByRole("dialog", { name: /export communication matrix/i })).toBeNull();
     });
   });
+});
+
+it("clears stale paths and requests the correct picker when switching bus scope", async () => {
+  const { bundle } = createV2Snapshot();
+  bundle.model.frames = [{
+    id: "frame-test", name: "Test", network: "net-canfd", source_file: "communication.yaml",
+    pdu: "pdu-test", length_bytes: 8, can_id: 1, id_format: "standard",
+    fd: true, brs: true, send_type: "event", transmitter: "node-ccu",
+  }];
+  const pickMatrixExportPath = vi.fn().mockResolvedValueOnce("/exports").mockResolvedValueOnce("/exports/net-canfd.dbc");
+  const backend = createMockDesktopBackend({ pickMatrixExportPath });
+  render(<ExportMatrixModal model={bundle} backend={backend} onClose={vi.fn()} />);
+  const path = screen.getByRole("textbox") as HTMLInputElement;
+  const browse = screen.getByRole("button", { name: /browse/i });
+  const format = screen.getByLabelText("Format");
+  fireEvent.change(format, { target: { value: "dbc" } });
+  fireEvent.click(browse);
+  await waitFor(() => expect(path.value).toBe("/exports"));
+  expect(pickMatrixExportPath).toHaveBeenLastCalledWith("dbc", { mode: "directory" });
+  fireEvent.change(screen.getByLabelText("Network Scope"), { target: { value: "net-canfd" } });
+  expect(path.value).toBe("");
+  fireEvent.click(browse);
+  await waitFor(() => expect(path.value).toBe("/exports/net-canfd.dbc"));
+  expect(pickMatrixExportPath).toHaveBeenLastCalledWith("dbc", { mode: "file", filename: "net-canfd.dbc" });
+  fireEvent.change(format, { target: { value: "ldf" } });
+  expect(path.value).toBe("");
+  expect(screen.getByLabelText("Output Directory")).toBe(path);
 });

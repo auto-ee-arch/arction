@@ -1,3 +1,4 @@
+mod bus;
 mod csv;
 mod html;
 mod xlsx;
@@ -24,6 +25,8 @@ pub enum MatrixExportFormat {
     Csv,
     Xlsx,
     Html,
+    Dbc,
+    Ldf,
 }
 
 impl MatrixExportFormat {
@@ -32,6 +35,8 @@ impl MatrixExportFormat {
             Self::Csv => "csv",
             Self::Xlsx => "xlsx",
             Self::Html => "html",
+            Self::Dbc => "dbc",
+            Self::Ldf => "ldf",
         }
     }
 
@@ -40,6 +45,8 @@ impl MatrixExportFormat {
             Self::Csv => "communication-matrix.csv",
             Self::Xlsx => "communication-matrix.xlsx",
             Self::Html => "communication-matrix.html",
+            Self::Dbc => "communication-matrix.dbc",
+            Self::Ldf => "communication-matrix.ldf",
         }
     }
 }
@@ -54,6 +61,7 @@ pub struct MatrixExportOptions {
 pub enum MatrixExportError {
     LoadFailed(Vec<Problem>),
     UnknownNetwork(String),
+    InvalidBus(String),
     InvalidOutputPath(String),
     IoError(String),
 }
@@ -62,6 +70,7 @@ impl fmt::Display for MatrixExportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::LoadFailed(problems) => write!(f, "{}", BuildPagesError::LoadFailed(problems.clone())),
+            Self::InvalidBus(msg) => f.write_str(msg),
             Self::UnknownNetwork(id) => write!(f, "unknown network '{id}'"),
             Self::InvalidOutputPath(msg) => write!(f, "invalid matrix export path: {msg}"),
             Self::IoError(msg) => write!(f, "matrix export I/O error: {msg}"),
@@ -85,6 +94,8 @@ pub struct MappedSignalFields {
     pub max: Option<f64>,
     pub unit: String,
     pub enum_values: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -115,6 +126,8 @@ pub struct CanMatrixRow {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LinMatrixRow {
     pub network: String,
+    #[serde(default)]
+    pub speed_kbps: Option<f64>,
     pub lin_id: i64,
     pub length_bytes: u64,
     pub frame_id: String,
@@ -294,18 +307,56 @@ pub fn export_communication_matrix(
     options: &MatrixExportOptions,
 ) -> Result<Vec<u8>, MatrixExportError> {
     let matrix = derive_communication_matrix(project_root, options)?;
-    Ok(render_communication_matrix(&matrix, format))
+    render_communication_matrix(&matrix, format)
 }
 
 pub fn render_communication_matrix(
     matrix: &CommunicationMatrix,
     format: MatrixExportFormat,
-) -> Vec<u8> {
-    match format {
+) -> Result<Vec<u8>, MatrixExportError> {
+    Ok(match format {
         MatrixExportFormat::Csv => csv::render_csv(matrix).into_bytes(),
         MatrixExportFormat::Xlsx => xlsx::render_xlsx(matrix),
         MatrixExportFormat::Html => html::render_html(matrix).into_bytes(),
-    }
+        MatrixExportFormat::Dbc | MatrixExportFormat::Ldf => {
+            let files = bus_files(matrix, format).collect::<Result<Vec<_>, _>>()?;
+            if files.len() != 1 {
+                return Err(MatrixExportError::InvalidBus(
+                    "select one matching --network or use --out DIRECTORY for all buses".into(),
+                ));
+            }
+            files.into_iter().next().unwrap().1
+        }
+    })
+}
+
+pub(crate) fn bus_files(
+    matrix: &CommunicationMatrix,
+    format: MatrixExportFormat,
+) -> impl Iterator<Item = Result<(String, Vec<u8>), MatrixExportError>> + '_ {
+    let networks: BTreeSet<_> = match format {
+        MatrixExportFormat::Dbc => matrix.can_rows.iter().map(|r| &r.network).collect(),
+        MatrixExportFormat::Ldf => matrix.lin_rows.iter().map(|r| &r.network).collect(),
+        _ => BTreeSet::new(),
+    };
+    networks.into_iter().map(move |network| {
+        if network.is_empty()
+            || !network
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+        {
+            return Err(MatrixExportError::InvalidBus(format!(
+                "invalid bus filename: {network}"
+            )));
+        }
+        let content = if format == MatrixExportFormat::Dbc {
+            bus::dbc(matrix, network)
+        } else {
+            bus::ldf(matrix, network)
+        }
+        .map_err(|err| MatrixExportError::InvalidBus(format!("{network}: {err}")))?;
+        Ok((format!("{network}.{}", format.as_str()), content.into_bytes()))
+    })
 }
 
 fn has_yaml_extension(path: &Path) -> bool {
@@ -341,6 +392,33 @@ pub fn write_matrix_export(
         ));
     }
 
+    let named_file = output_path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(format.as_str()));
+    if matches!(format, MatrixExportFormat::Dbc | MatrixExportFormat::Ldf)
+        && ((options.network.is_none() && !named_file) || output_path.is_dir())
+    {
+        let matrix = derive_communication_matrix(project_root, options)?;
+        let files = bus_files(&matrix, format).collect::<Result<Vec<_>, _>>()?;
+        if files.is_empty() {
+            return Err(MatrixExportError::InvalidBus(format!(
+                "no matching {} Networks with frames",
+                format.as_str()
+            )));
+        }
+        let mut total = 0;
+        for (name, bytes) in &files {
+            let target = output_path.join(name);
+            write_export_bytes(&target, bytes)?;
+            total += bytes.len();
+        }
+        let path = if files.len() == 1 {
+            output_path.join(&files[0].0)
+        } else {
+            output_path.to_path_buf()
+        };
+        return Ok((path, total));
+    }
     let target = if output_path.is_dir() {
         output_path.join(format.default_filename())
     } else {
@@ -348,20 +426,26 @@ pub fn write_matrix_export(
     };
 
     let bytes = export_communication_matrix(project_root, format, options)?;
-    if let Some(parent) = target.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).map_err(|err| {
-                MatrixExportError::IoError(format!(
-                    "failed to create directory '{}': {err}",
-                    parent.display()
-                ))
-            })?;
-        }
+    if target.is_symlink() && !matches!(format, MatrixExportFormat::Dbc | MatrixExportFormat::Ldf) {
+        let link = fs::read_link(&target).map_err(|e| MatrixExportError::IoError(e.to_string()))?;
+        let resolved = fs::canonicalize(&target).unwrap_or_else(|_| target.with_file_name(link));
+        write_export_bytes(&resolved, &bytes)?;
+    } else {
+        write_export_bytes(&target, &bytes)?;
     }
-    fs::write(&target, &bytes).map_err(|err| {
+    Ok((target, bytes.len()))
+}
+
+pub(crate) fn write_export_bytes(target: &Path, bytes: &[u8]) -> Result<(), MatrixExportError> {
+    if targets_yaml_path(target) || target.is_symlink() {
+        return Err(MatrixExportError::InvalidOutputPath(
+            target.display().to_string(),
+        ));
+    }
+    crate::mutation::atomic_write_file(target, bytes).map_err(|err| {
         MatrixExportError::IoError(format!("failed to write '{}': {err}", target.display()))
     })?;
-    Ok((target, bytes.len()))
+    Ok(())
 }
 
 struct DerivationContext<'a> {
@@ -679,6 +763,9 @@ fn derive_lin_rows(
                 Some(frame.item.length_bytes),
             );
             lin_rows.push(LinMatrixRow {
+                speed_kbps: ctx.networks.get(frame.item.network.as_str())
+                    .and_then(|n| n.max_bandwidth_mbps)
+                    .map(|v| v * 1000.),
                 network: frame.item.network.clone(),
                 lin_id: *lin_id,
                 length_bytes: frame.item.length_bytes,
@@ -1347,6 +1434,7 @@ fn build_mapped_signal_fields(
         min: elem.and_then(|e| e.min),
         max: elem.and_then(|e| e.max),
         unit: elem.and_then(|e| e.unit.clone()).unwrap_or_default(),
+        values: elem.and_then(|e| e.values.clone()).unwrap_or_default(),
         enum_values: format_enum_values(elem.and_then(|e| e.values.as_ref())),
     }
 }

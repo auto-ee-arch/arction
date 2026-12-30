@@ -272,7 +272,7 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
     });
   });
   const example3 = process.env.ARCTION_EXAMPLE3_DIR;
-  it("exposes read-only static CSV, XLSX, and HTML matrix download links that resolve offline with zero external requests", async () => {
+  it("exposes read-only static CSV, XLSX, HTML, DBC and LDF matrix download links that resolve offline with zero external requests", async () => {
     const goldenFixture = path.join(workspaceRoot, "crates/arction-cli/tests/golden/matrix-fixture");
     await withServedPagesSite(
       {
@@ -298,6 +298,18 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
         expect(csvHref).toBe("./exports/communication-matrix.csv");
         expect(xlsxHref).toBe("./exports/communication-matrix.xlsx");
         expect(htmlHref).toBe("./exports/communication-matrix.html");
+
+        for (const [filename, fragment] of [
+          ["net-canfd.dbc", "BO_ 256 frame_radar"],
+          ["net-lin.ldf", "frame_latch delay 20 ms;"],
+        ]) {
+          const link = downloads.getByRole("link", { name: filename });
+          expect(await link.count()).toBe(1);
+          expect(await link.getAttribute("href")).toBe(`./exports/${filename}`);
+          const [download] = await Promise.all([page.waitForEvent("download"), link.click()]);
+          expect(download.suggestedFilename()).toBe(filename);
+          expect(fs.readFileSync(await download.path(), "utf8")).toContain(fragment);
+        }
 
         const baseUrl = new URL(page.url());
         const csvResp = await page.request.get(new URL(csvHref!, baseUrl).toString());
@@ -341,12 +353,18 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
     );
   });
 
-  it.skipIf(!example3)("exposes bundled CSV, XLSX, and HTML matrix downloads for ee-arch-example3 with zero external requests", async () => {
+  it.each(example3 ? ["builtin", "external"] : ["builtin"])(
+    "exposes bundled CSV, XLSX, HTML, DBC and LDF matrix downloads for ee-arch-example3 (%s) with zero external requests", async (source) => {
     await withServedPagesSite(
       {
         browser,
         cliBin,
-        sourceProjectDir: example3!,
+        sourceProjectDir: source === "external" ? example3! : zonalVehicle,
+        prepare: (project) => {
+          if (source === "builtin") {
+            fs.cpSync(path.join(workspaceRoot, "tests/fixtures/auto-pack-overrides"), project, { recursive: true });
+          }
+        },
         tmpPrefix: "arction-pages-ex3-matrix-",
         layoutYaml: "view: communication\nnodes: {}\n",
       },
@@ -360,12 +378,21 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
           ["CSV", "./exports/communication-matrix.csv"],
           ["XLSX", "./exports/communication-matrix.xlsx"],
           ["HTML", "./exports/communication-matrix.html"],
+          ["net-canfd-front.dbc", "./exports/net-canfd-front.dbc"],
+          ["net-canfd-rear.dbc", "./exports/net-canfd-rear.dbc"],
+          ["net-lin-latch.ldf", "./exports/net-lin-latch.ldf"],
         ]) {
           const link = downloads.getByRole("link", { name: label });
+          expect(await link.count()).toBe(1);
           expect(await link.getAttribute("href")).toBe(expectedHref);
           const resp = await page.request.get(new URL(expectedHref, baseUrl).toString());
           expect(resp.status()).toBe(200);
-          expect((await resp.body()).length).toBeGreaterThan(200);
+          const body = await resp.body();
+          expect(body.length).toBeGreaterThan(200);
+          if (/\.(dbc|ldf)$/.test(label)) {
+            const golden = path.join(workspaceRoot, "crates/arction-cli/tests/golden", label);
+            expect(body.toString()).toBe(fs.readFileSync(golden, "utf8"));
+          }
         }
 
         expect(outboundRequests).toEqual([]);
@@ -374,7 +401,7 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
     );
   });
 
-  it.skipIf(!example3)("shows the TSN camera protection segment between the two ZCUs in Example 3", async () => {
+  it.skipIf(!example3)("shows the TSN camera protection segment from the front ZCU switch to the Ethernet switch in Example 3", async () => {
     await withServedPagesSite({
       browser, cliBin, sourceProjectDir: example3!,
       tmpPrefix: "arction-tsn-zcu-", layoutYaml: "view: communication\nnodes: {}\n",
@@ -382,14 +409,14 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
       expect(compiled.summary.errors).toBe(0);
       expect(compiled.model.nodes.some(n => n.id === "node-frer-switch")).toBe(false);
       await page.getByRole("button", {name: "TSN", exact: true}).click();
-      expect(await page.getByTestId("rf-node-node-zcu-front").textContent()).toContain("Replicate");
-      expect(await page.getByTestId("rf-node-node-zcu-rear").textContent()).toContain("Eliminate");
+      expect(await page.getByTestId("rf-node-node-zcu-front-switch").textContent()).toContain("Replicate");
+      expect(await page.getByTestId("rf-node-node-eth-switch").textContent()).toContain("Eliminate");
       const legend = page.getByTestId("tsn-legend");
-      expect(await legend.textContent()).toContain("node-zcu-front → node-zcu-rear");
+      expect(await legend.textContent()).toContain("node-zcu-front-switch → node-eth-switch");
       const line = (id: string) => page.locator(`.react-flow__edge[data-id="${id}"] .react-flow__edge-path`)
         .evaluate(el => ({ style: getComputedStyle(el).strokeDasharray, path: el.getAttribute("d") }));
-      const a = await line("link-zcu-cb-a");
-      const b = await line("link-zcu-cb-b");
+      const a = await line("link-zcu-front-backbone");
+      const b = await line("link-zcu-ring");
       expect(a.style).not.toBe(b.style);
       expect(a.path).not.toBe(b.path);
       expect(pageErrors).toEqual([]);

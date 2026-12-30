@@ -139,6 +139,56 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     return page.getByRole("dialog", { name: "Bit Layout" });
   }
 
+  it("configures and clears TSN FRER recovery through Desktop IPC", async () => {
+    await withLayoutProject(async (page, repo) => {
+      const select = (id: string) => page.getByTestId("search-results").locator(`[data-entity-id="${id}"]`).click();
+      const form = page.getByTestId("entity-authoring-form");
+      const save = async () => {
+        await form.getByRole("button", {name: "Save Changes"}).click();
+        await form.getByText("Saved minimal YAML diff.").waitFor();
+      };
+      const read = () => fs.readFileSync(path.join(repo, "allocations/a.yaml"), "utf8");
+      const before = read();
+      await select("route-a");
+      const enable = form.getByLabel("Enable FRER recovery");
+      expect(await enable.count()).toBe(1);
+      await enable.check();
+      const settings = form.getByRole("group", {name: "IEEE 802.1CB"});
+      expect(await settings.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const controls = await settings.locator("select, input[type=number]").evaluateAll(elements =>
+        elements.map(el => el.getBoundingClientRect()));
+      expect(controls).toHaveLength(6);
+      expect(controls.slice(1).every((box, i) => box.top >= controls[i].bottom)).toBe(true);
+      const replication = form.getByLabel("Replication node");
+      expect(await replication.locator('option[value="node-s"]').count()).toBe(0);
+      await replication.selectOption("node-a");
+      await form.getByLabel("Elimination node").selectOption("node-b");
+      await form.getByLabel("Maximum differential delay (µs)").fill("1500");
+      await form.getByLabel("Recovery algorithm").selectOption("vector");
+      await form.getByLabel("History length").fill("32");
+      await form.getByLabel("Reset timeout (ms)").fill("50");
+      await save();
+      const problem = page.getByTestId("problems-section").getByText("frer_differential_delay_exceeded");
+      await page.getByRole("button", {name: "Close inspector"}).click();
+      await problem.waitFor();
+      await select("if-a");
+      await select("route-a");
+      expect(await form.getByLabel("History length").inputValue()).toBe("32");
+      await form.getByLabel("Maximum differential delay (µs)").fill("2000");
+      await save();
+      await problem.waitFor({state:"detached"});
+      for (const part of ["replication_node: node-a", "elimination_node: node-b", "max_differential_delay_us: 2000",
+        "algorithm: vector", "history_length: 32", "reset_timeout_ms: 50", "# primary"]) expect(read()).toContain(part);
+      execFileSync(cliBin, ["check",repo]);
+      await enable.uncheck();
+      await save();
+      expect(read()).toBe(before);
+    }, repo => {
+      const file = path.join(repo, "physical/nodes/a.yaml");
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("name: Sender", "name: Front Zone Controller (ZCU-F) for camera frame replication"));
+    }, path.join(workspaceRoot, "tests/fixtures/tsn"));
+  }, 60000);
+
   it("edits TSN constraints through Desktop IPC without rewriting unrelated YAML", async () => {
     await withLayoutProject(async (page, repo) => {
       const select = (id: string) => page.getByTestId("search-results").locator(`[data-entity-id="${id}"]`).click();

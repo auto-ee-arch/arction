@@ -2010,6 +2010,14 @@ select option {
   font-size: 12px;
   padding: 4px 0;
 }
+.arction-frer-settings {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+}
 .arction-network-filter-bar:has(.arction-tsn-legend) {
-  max-height: 128px;
+  max-height: 168px;
+  overflow-y: auto;
 }

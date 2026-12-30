@@ -1,3 +1,5 @@
+mod frer;
+
 use super::{communication::error, LoadedProject, Problem, ProblemSite};
 use crate::model::GptpRole::{Master, Passive, Slave};
 use crate::model::PortNetworks;
@@ -40,7 +42,10 @@ pub(super) fn validate(
             }
         }
         for r in &project.interface_routes {
-            if !r.item.redundant_paths.is_empty() || !r.item.shared_points.is_empty() {
+            if r.item.frer.is_some()
+                || !r.item.redundant_paths.is_empty()
+                || !r.item.shared_points.is_empty()
+            {
                 reject(ProblemSite::from_sourced(r), &r.item.id);
             }
         }
@@ -276,10 +281,11 @@ fn validate_routes(
         .interfaces
         .iter()
         .any(|i| i.item.tsn_stream.is_some())
-        && !project
-            .interface_routes
-            .iter()
-            .any(|r| !r.item.redundant_paths.is_empty() || !r.item.shared_points.is_empty())
+        && !project.interface_routes.iter().any(|r| {
+            r.item.frer.is_some()
+                || !r.item.redundant_paths.is_empty()
+                || !r.item.shared_points.is_empty()
+        })
     {
         return;
     }
@@ -302,7 +308,7 @@ fn validate_routes(
         .iter()
         .map(|a| (a.item.function.as_str(), a.item.node.as_str()))
         .collect();
-    validate_streams(project, &links, &allocations, budget, problems);
+    let traces = validate_streams(project, &links, &allocations, budget, problems);
     for route in &project.interface_routes {
         let r = &route.item;
         let mut fail = |code: &str, message: String| {
@@ -321,7 +327,7 @@ fn validate_routes(
         else {
             continue;
         };
-        if r.redundant_paths.is_empty() && r.shared_points.is_empty() {
+        if r.frer.is_none() && r.redundant_paths.is_empty() && r.shared_points.is_empty() {
             continue;
         }
         if interface.tsn_stream.is_none() || r.redundant_paths.is_empty() {
@@ -330,6 +336,27 @@ fn validate_routes(
                 "FRER needs a TSN Stream and at least two paths".into(),
             );
             continue;
+        }
+        if let Some(message) = r
+            .frer
+            .as_ref()
+            .and_then(|cfg| frer::recovery_error(cfg, interface.rate_hz))
+        {
+            fail("invalid_frer_recovery", message);
+        }
+        if let Some((cfg, paths)) = r.frer.as_ref().zip(traces.get(r.id.as_str())) {
+            let limit = f64::from(cfg.max_differential_delay_us);
+            match frer::differential_delay(cfg, paths) {
+                Err(message) => fail("invalid_frer_endpoints", message),
+                Ok(delay) if delay - limit > 1e-9 => fail(
+                    "frer_differential_delay_exceeded",
+                    format!(
+                        "FRER member delays differ by {delay} µs, above {limit} µs between '{}' and '{}'",
+                        cfg.replication_node, cfg.elimination_node
+                    ),
+                ),
+                _ => {}
+            }
         }
         let mut seen = BTreeSet::new();
         let members: Vec<_> = budget
@@ -385,13 +412,14 @@ fn validate_routes(
     }
 }
 
-fn validate_streams(
-    project: &LoadedProject,
-    links: &BTreeMap<&str, &Link>,
-    allocations: &BTreeMap<&str, &str>,
-    budget: &NetworkBudgetReport,
+fn validate_streams<'a>(
+    project: &'a LoadedProject,
+    links: &BTreeMap<&str, &'a Link>,
+    allocations: &BTreeMap<&str, &'a str>,
+    budget: &'a NetworkBudgetReport,
     problems: &mut Vec<Problem>,
-) {
+) -> BTreeMap<&'a str, Vec<frer::Member<'a>>> {
+    let mut traces = BTreeMap::<_, Vec<_>>::new();
     let ports: BTreeMap<_, _> = project
         .nodes
         .iter()
@@ -439,6 +467,7 @@ fn validate_streams(
         };
         for (index, path) in resolved.tsn_paths.iter().enumerate() {
             let mut here = start;
+            let mut stops = vec![(Some(start), 0.0)];
             let mut cycles = Vec::new();
             let mut latency_us = 0.0;
             for id in &path.links {
@@ -463,11 +492,18 @@ fn validate_streams(
                     .and_then(|p| egress_cycle(p, stream.traffic_class))
                 {
                     cycles.push(cycle);
+                    latency_us += f64::from(cycle);
                 }
                 let Some(next) = next else { break };
                 here = next;
+                stops.push((nodes.contains_key(here).then_some(here), latency_us));
             }
-            latency_us += cycles.iter().copied().map(f64::from).sum::<f64>();
+            if let Some(id) = path.route_id.as_deref() {
+                traces.entry(id).or_default().push(frer::Member {
+                    links: &path.links,
+                    stops,
+                });
+            }
             if let Some(limit) = interface
                 .max_latency_ms
                 .filter(|ms| latency_us > *ms * 1000.0)
@@ -499,6 +535,7 @@ fn validate_streams(
             }
         }
     }
+    traces
 }
 
 fn egress_cycle(port: &CommunicationPort, class: u8) -> Option<u32> {

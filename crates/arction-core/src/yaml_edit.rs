@@ -826,8 +826,10 @@ fn replace_entry_value(
         }
     }
     if entry.is_flow_value
-        && (matches!(entry.key.as_str(), "tsn" | "qbv" | "gates" | "cbs" | "redundant_paths")
-            || (entry.key == "ethernet" && value.get("tsn").is_some()))
+        && (matches!(
+            entry.key.as_str(),
+            "tsn" | "qbv" | "gates" | "cbs" | "redundant_paths" | "frer" | "sequence_recovery"
+        ) || (entry.key == "ethernet" && value.get("tsn").is_some()))
     {
         let start = lines[entry.key_line_idx].start + entry.colon_byte_in_line + 1;
         if let Some(updated) = tsn::edit_flow(src, start..lines[entry.end_line_idx].end, value) {

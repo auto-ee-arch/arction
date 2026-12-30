@@ -199,7 +199,15 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
         const first = text.slice(text.indexOf("  - id: route-a"));
         const second = first.replace("route-a", "route-b").replace("if-a", "if-b")
           .replace("[link-a, link-b]", "[link-c]").replace("[[link-c]]", "[[link-a, link-b]]");
-        fs.writeFileSync(routes, text.replace(first, second + first));
+        const configured = first.replace("    shared_points:", [
+          "    frer:",
+          "      replication_node: node-a",
+          "      elimination_node: node-b",
+          "      max_differential_delay_us: 2000",
+          "      sequence_recovery: {algorithm: vector, history_length: 64, reset_timeout_ms: 100}",
+          "    shared_points:",
+        ].join("\n"));
+        fs.writeFileSync(routes, text.replace(first, second + configured));
       },
     }, async ({page,compiled}) => {
       expect(compiled.summary.errors).toBe(0);
@@ -207,14 +215,47 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
       const selector = page.getByLabel("FRER route");
       expect(await selector.count()).toBe(1);
       expect(await selector.inputValue()).toBe("route-a");
+      const sender = page.getByTestId("rf-node-node-a");
+      const receiver = page.getByTestId("rf-node-node-b");
+      expect(await sender.textContent()).toContain("Replicate");
+      expect(await receiver.textContent()).toContain("Eliminate");
+      const recovery = page.getByTestId("tsn-legend");
+      for (const label of ["node-a → node-b", "Δ ≤ 2000 µs", "Vector", "History 64", "Reset 100 ms"]) {
+        expect(await recovery.textContent()).toContain(label);
+      }
       const dash = (id: string) => page.locator(`.react-flow__edge[data-id="${id}"] .react-flow__edge-path`)
         .evaluate(el => getComputedStyle(el).strokeDasharray);
       expect(await dash("link-a")).toBe("none");
       expect(await dash("link-c")).not.toBe("none");
       await selector.selectOption("route-b");
+      expect(await sender.textContent()).not.toContain("Replicate");
+      expect(await receiver.textContent()).not.toContain("Eliminate");
+      expect(await recovery.textContent()).not.toContain("Reset 100 ms");
       expect(await dash("link-c")).toBe("none");
       expect(await dash("link-a")).not.toBe("none");
       expect(await page.getByTestId("tsn-legend").textContent()).toContain("FRER · preview");
+    });
+  });
+  const example3 = process.env.ARCTION_EXAMPLE3_DIR;
+  it.skipIf(!example3)("shows the TSN camera protection segment between the two ZCUs in Example 3", async () => {
+    await withServedPagesSite({
+      browser, cliBin, sourceProjectDir: example3!,
+      tmpPrefix: "arction-tsn-zcu-", layoutYaml: "view: communication\nnodes: {}\n",
+    }, async ({page, compiled, pageErrors}) => {
+      expect(compiled.summary.errors).toBe(0);
+      expect(compiled.model.nodes.some(n => n.id === "node-frer-switch")).toBe(false);
+      await page.getByRole("button", {name: "TSN", exact: true}).click();
+      expect(await page.getByTestId("rf-node-node-zcu-front").textContent()).toContain("Replicate");
+      expect(await page.getByTestId("rf-node-node-zcu-rear").textContent()).toContain("Eliminate");
+      const legend = page.getByTestId("tsn-legend");
+      expect(await legend.textContent()).toContain("node-zcu-front → node-zcu-rear");
+      const line = (id: string) => page.locator(`.react-flow__edge[data-id="${id}"] .react-flow__edge-path`)
+        .evaluate(el => ({ style: getComputedStyle(el).strokeDasharray, path: el.getAttribute("d") }));
+      const a = await line("link-zcu-cb-a");
+      const b = await line("link-zcu-cb-b");
+      expect(a.style).not.toBe(b.style);
+      expect(a.path).not.toBe(b.path);
+      expect(pageErrors).toEqual([]);
     });
   });
   it("shows nested DataElements and inherited PDU ownership in a read-only v2 site", async () => {

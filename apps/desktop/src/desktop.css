@@ -528,6 +528,19 @@
   margin: 0;
 }
 
+.arction-frer-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  font-size: 12px;
+}
+.arction-frer-toggle {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  accent-color: var(--arction-accent);
+}
+
 .arction-subitems > legend {
   font-size: 12px;
   font-weight: 600;

@@ -1047,6 +1047,7 @@ fn create_and_delete_entities_across_layers_preserve_comments_minimal_diff_and_l
         root,
         "allocations/adas.yaml",
         &EntityRecord::InterfaceRoute(InterfaceRoute {
+            frer: None,
             redundant_paths: vec![], shared_points: vec![],
             id: "route-radar-tracks".to_string(),
             interface: "if-radar-tracks".to_string(),

@@ -140,7 +140,7 @@ fn edit_row(
     render_sequence_item(item, indent, eol)
 }
 
-// A port form can update several numeric fields in a single flow collection.
+// A TSN form can update several scalar fields in a single flow collection.
 // Verify the entire collection after each replacement to disambiguate e.g.
 // two gates with the same queue or close time.
 pub(super) fn edit_flow(src: &str, range: std::ops::Range<usize>, value: &Value) -> Option<String> {
@@ -221,7 +221,7 @@ fn next_change<'a>(old: &mut Value, new: &'a Value) -> Option<FlowEdit<'a>> {
                 if prev == next {
                     continue;
                 }
-                if next.is_number() {
+                if next.is_number() || next.is_string() {
                     *prev = next.clone();
                     return Some(FlowEdit::Scalar(key.as_str()?.to_owned(), next));
                 }

@@ -1,3 +1,4 @@
+import { FrerFields, parseFrer } from "./FrerFields";
 import { ScheduleSlots, parseSlots } from "./ScheduleSlots";
 import type { AddressingLiveHints } from "./addressingHints";
 import {
@@ -78,6 +79,7 @@ export interface Field {
     | "mappings"
     | "protocol"
     | "tsn_stream"
+    | "frer"
     | "redundant_paths"
     | "route_path"
     | "diagnostic_route_path"
@@ -612,6 +614,7 @@ export function fieldsFor(
         }),
         ...(supportsV2Packing(bundle.schema_version) ? [
           field("redundant_paths","text",{editor:"redundant_paths"}),
+          field("frer","text",{editor:"frer"}),
           field("shared_points","list",{label:"Shared points",options:options([...m.nodes,...m.links])}),
         ] : []),
         ...ownership];
@@ -695,7 +698,10 @@ export function changeValue(
     return withLinkBandwidth(model, next, values);
   }
   if (key === "function") next.domain = model.model.functions.find(fn => fn.id === value)?.domain ?? "";
-  if (key === "redundant_paths" && !value) next.shared_points = "";
+  if (key === "redundant_paths" && !value) {
+    next.shared_points = "";
+    next.frer = "";
+  }
   if (key === "interface" || key === "target") {
     if (isInterfaceRoute) {
       Object.assign(next, prefillRoute(model.model, next.interface, key === "target" ? value : "", next.id));
@@ -726,6 +732,7 @@ export function parseField(field: Field, raw = "") {
   if (field.editor === "data_elements") return parseDataElements(text);
   if (field.editor === "slots") return parseSlots(text);
   if (field.editor === "mappings") return parseSignalMappings(text);
+  if (field.editor === "frer") return parseFrer(text);
   if (field.editor === "redundant_paths") {
     const paths:string[][] = JSON.parse(text);
     if (paths.some(path => !path.length)) throw new Error("Add hops to each Redundant Path.");
@@ -1091,6 +1098,9 @@ export function Fields({ fields, values, busy, model, nodeId, kind, onChange }: 
           </select>
         </label>}
       </fieldset>;
+    }
+    if (editor === "frer" && model) {
+      return <FrerFields key={key} model={model.model} draft={values} busy={busy} onChange={next => onChange(key, next)} />;
     }
     if (editor === "redundant_paths" && model) {
       return <RedundantPaths key={key} draft={values} model={model} value={value} busy={busy} onChange={next => onChange(key,next)} />;

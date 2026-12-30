@@ -299,6 +299,31 @@ ethernet:
 - **Latency** is checked independently for each member against `max_latency_ms`. Inferred routes use the same VLAN-compatible path as the Network Budget. The estimate adds one matching Qbv cycle per egress and, where payload size and positive Link capacity are known, `8 × payload_bytes / capacity_mbps` microseconds per Link. These static checks do not synthesize schedules or guarantee a response time under load.
 - **802.1CB FRER** members must connect the same producer and consumer over acyclic Ethernet paths. Desktop filters replica hops to Ethernet paths that can still reach the selected consumer on a common VLAN. The Network Budget counts the stream once per distinct traversed resource. Replicas ending at a different Node report a Problem and add no load. Run `arction-cli check tests/fixtures/tsn` to validate the example.
 
+#### Configuring the FRER protection segment
+
+On a schema v2 **InterfaceRoute**, add at least one **Redundant Path**, then select **Enable FRER recovery**. Choose two Nodes common to every member in producer-to-consumer order. Desktop writes the optional `frer` block below. Existing routes without this block keep their previous path and shared-point checks.
+
+```yaml
+frer:
+  replication_node: node-zcu-front
+  elimination_node: node-zcu-rear
+  max_differential_delay_us: 2000
+  sequence_recovery:
+    algorithm: vector
+    history_length: 64
+    reset_timeout_ms: 100
+```
+
+All six values are required when the block is present. Every member still describes an end-to-end path. Its Links before replication and after elimination must match across members. The protected segments must differ. Include every shared Node and Link in `shared_points`, including the two endpoints of the protected segment. In **Communication Topology → TSN**, **Replicate** and **Eliminate** mark those Nodes. The legend shows the configured delay limit and recovery settings for the selected route.
+
+Arction applies these static consistency checks.
+
+- **Delay** compares the slowest and fastest segment between the two Nodes using the same egress cycles and known serialization times as the latency check. The difference must fit the positive `max_differential_delay_us` limit. The calculation excludes common ingress and egress Links. The Interface latency check still covers the full path.
+- **Recovery** requires a positive integer history length and a reset timeout in milliseconds strictly longer than the configured delay limit. **Match** retains one sequence number. If `rate_hz` is known, the delay limit must be shorter than one period for Match.
+- **Vector** retains the current sequence number and a window for delayed frames. For periodic traffic Arction assumes one frame per period and requires at least `1 + ceil(max_differential_delay_us × rate_hz / 1,000,000)` entries. Media streams declared only by bandwidth have no known period, so Arction skips rate-dependent checks. Select a window based on actual frame timing and burst behavior.
+
+These checks describe the architecture. They do not configure device firmware or model queueing jitter, loss or recovery under load.
+
 ## Upgrading to 1.0.0
 
 Keep `schema_version: 1`. The allowed `NodeKind` values are `ecu`, `switch`, `sensor`, `actuator`, and `pdu`. Change `central_compute`, `zone_controller`, and `gateway` to `ecu` for controllers. Use `switch` for switching hardware. Preserve IDs so allocations and links keep working. Refresh the checked-in schemas with `arction-cli export-schema` from the project root and run `arction-cli check .`.

@@ -1670,6 +1670,26 @@ fn allocations_schema() -> Value {
                         "$ref": "#/definitions/SlugId",
                         "description": "Interface ID whose communication path is explicitly routed."
                     },
+                    "frer": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["replication_node", "elimination_node", "max_differential_delay_us", "sequence_recovery"],
+                        "properties": {
+                            "replication_node": {"$ref": "#/definitions/SlugId"},
+                            "elimination_node": {"$ref": "#/definitions/SlugId"},
+                            "max_differential_delay_us": {"type": "integer", "minimum": 1, "maximum": 4294967295u64},
+                            "sequence_recovery": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": ["algorithm", "history_length", "reset_timeout_ms"],
+                                "properties": {
+                                    "algorithm": {"type":"string", "enum": ["vector", "match"]},
+                                    "history_length": {"type": "integer", "minimum": 1, "maximum": 4294967295u64},
+                                    "reset_timeout_ms": {"type": "integer", "minimum": 1, "maximum": 4294967295u64}
+                                }
+                            }
+                        }
+                    },
                     "redundant_paths":{"type":"array","items":{"type":"array","minItems":1,"items":{"$ref":"#/definitions/SlugId"}}},
                     "shared_points":{"type":"array","items":{"$ref":"#/definitions/SlugId"}},
                     "path": {

@@ -450,6 +450,7 @@ fn frer_hop_edits_preserve_block_member_comments() {
     .unwrap();
     assert_eq!(fs::read_to_string(file).unwrap(), expected);
 }
+
 #[test]
 fn appending_a_flow_member_keeps_existing_inline_comments() {
     let dir = project(&[(
@@ -470,6 +471,7 @@ fn appending_a_flow_member_keeps_existing_inline_comments() {
     let text = fs::read_to_string(file).unwrap();
     assert!(text.contains("redundant_paths: [[link-c], # dedicated\n                      [link-a, link-b], [link-c]] # paths"),"{text}");
 }
+
 #[test]
 fn removing_a_flow_member_preserves_the_survivors_comment() {
     let dir = project(&[(
@@ -488,4 +490,187 @@ fn removing_a_flow_member_preserves_the_survivors_comment() {
         text.contains("[link-c], # dedicated") && text.contains("] # paths"),
         "{text}"
     );
+}
+
+const FRER: &str = "frer:
+      replication_node: node-a
+      elimination_node: node-b
+      max_differential_delay_us: 2000
+      sequence_recovery:
+        algorithm: vector
+        history_length: 4
+        reset_timeout_ms: 100
+    shared_points:";
+
+#[test]
+fn frer_profile_survives_validation_pages_schema_and_diff() {
+    let dir = project(&[("shared_points:", FRER)]);
+    let report = check_project(dir.path());
+    assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
+    let json = serde_json::to_value(build_pages_bundle(dir.path()).unwrap().model).unwrap();
+    let config = &json["interface_routes"][0]["frer"];
+    assert_eq!(config["sequence_recovery"]["algorithm"], "vector");
+    assert_eq!(config["replication_node"], "node-a");
+    let schema = arction_core::generate_schemas()
+        .into_iter()
+        .find(|s| s.filename == "allocations.schema.json")
+        .unwrap()
+        .schema;
+    assert_eq!(
+        schema["definitions"]["InterfaceRoute"]["properties"]["frer"]["properties"]
+            ["sequence_recovery"]["properties"]["algorithm"]["enum"],
+        serde_json::json!(["vector", "match"])
+    );
+    let edited = project(&[
+        ("shared_points:", FRER),
+        ("history_length: 4", "history_length: 8"),
+    ]);
+    let diff = diff_directories(dir.path(), edited.path()).unwrap();
+    assert!(diff
+        .entities
+        .iter()
+        .flat_map(|e| &e.field_changes)
+        .any(|c| c.field == "frer.sequence_recovery.history_length"));
+}
+
+#[test]
+fn frer_profile_requires_v2_stream_and_replicas() {
+    let no_replicas = FRER.trim_end_matches("    shared_points:");
+    let without_paths = "redundant_paths: [[link-c]]\n    shared_points: [node-a, node-b]";
+    expect_problem(
+        &[(without_paths, no_replicas)],
+        "invalid_redundant_path",
+        "route-a",
+    );
+    expect_problem(
+        &[
+            (without_paths, no_replicas),
+            ("schema_version: 2", "schema_version: 1"),
+            ("rules: {unpacked_interface: off}", ""),
+        ],
+        "requires_schema_v2",
+        "route-a",
+    );
+    expect_problem(
+        &[
+            ("shared_points:", FRER),
+            ("tsn_stream: {stream_id: video, traffic_class: 6}", ""),
+        ],
+        "invalid_redundant_path",
+        "route-a",
+    );
+}
+
+#[test]
+fn frer_recovery_window_covers_the_configured_skew_for_periodic_streams() {
+    // At 100 Hz, 20 ms of allowed skew spans two periods plus the current frame.
+    for (before, after) in [
+        ("delay_us: 2000", "delay_us: 0"),
+        ("history_length: 4", "history_length: 0"),
+        ("timeout_ms: 100", "timeout_ms: 2"),
+        ("delay_us: 2000", "delay_us: 40000"),
+        ("algorithm: vector", "algorithm: match"),
+    ] {
+        expect_problem(
+            &[("shared_points:", FRER), (before, after)],
+            "invalid_frer_recovery",
+            "route-a",
+        );
+    }
+    for (algorithm, history, delay, valid) in [
+        ("vector", 3, 20000, true),
+        ("vector", 2, 20000, false),
+        ("match", 1, 2000, true),
+        ("match", 1, 10000, false),
+    ] {
+        let config = FRER
+            .replace("vector", algorithm)
+            .replace("length: 4", &format!("length: {history}"))
+            .replace("delay_us: 2000", &format!("delay_us: {delay}"));
+        let dir = project(&[("shared_points:", &config)]);
+        let r = check_project(dir.path());
+        assert_eq!(r.summary.errors == 0, valid, "{:?}", r.problems);
+    }
+}
+
+#[test]
+fn frer_endpoints_must_bound_distinct_paths_in_the_same_direction() {
+    for (before, after) in [
+        ("replication_node: node-a", "replication_node: node-s"),
+        ("elimination_node: node-b", "elimination_node: missing"),
+        ("replication_node: node-a", "replication_node: node-b"),
+        (
+            "replication_node: node-a\n      elimination_node: node-b",
+            "replication_node: node-b\n      elimination_node: node-a",
+        ),
+        ("[link-a, link-b] # primary", "[link-c]"),
+    ] {
+        expect_problem(
+            &[("shared_points:", FRER), (before, after)],
+            "invalid_frer_endpoints",
+            "route-a",
+        );
+    }
+}
+
+#[test]
+fn frer_skew_is_checked_between_intermediate_replication_and_elimination_points() {
+    // Both paths share the 1008 µs ingress. From S to B, link-b takes 508 µs
+    // including the egress gate, while link-c takes only 8 µs.
+    for (limit, exceeds) in [(499, true), (500, false)] {
+        let config = FRER
+            .replace("node-a", "node-s")
+            .replace("2000", &limit.to_string());
+        let dir = project(&[
+            ("shared_points:", &config),
+            ("      - {id: c, technology: ethernet}\n", ""),
+            (
+                "      - id: y",
+                "      - {id: c, technology: ethernet}\n      - id: y",
+            ),
+            ("node-a, from_port: c", "node-s, from_port: c"),
+            ("[[link-c]]", "[[link-a, link-c]]"),
+            ("[node-a, node-b]", "[node-a, node-b, link-a, node-s]"),
+        ]);
+        let report = check_project(dir.path());
+        assert_eq!(
+            report
+                .problems
+                .iter()
+                .any(|p| p.code == "frer_differential_delay_exceeded"
+                    && p.entity_id.as_deref() == Some("route-a")
+                    && p.message.contains("500")),
+            exceeds,
+            "{:?}",
+            report.problems
+        );
+        assert_eq!(
+            report.summary.errors,
+            if exceeds { 1 } else { 0 },
+            "{:?}",
+            report.problems
+        );
+    }
+}
+
+#[test]
+fn editing_frer_recovery_preserves_inline_settings_and_comments() {
+    let flow = FRER.replace(
+        "sequence_recovery:\n        algorithm: vector\n        history_length: 4\n        reset_timeout_ms: 100",
+        "sequence_recovery: {algorithm: vector, history_length: 4, reset_timeout_ms: 100} # recovery",
+    );
+    let dir = project(&[("shared_points:", &flow)]);
+    let file = dir.path().join("allocations/a.yaml");
+    let before = fs::read_to_string(&file).unwrap();
+    let expected = before
+        .replace("history_length: 4", "history_length: 1")
+        .replace("vector", "match");
+    let data: serde_yaml_ng::Value = serde_yaml_ng::from_str(&expected).unwrap();
+    arction_core::patch_entity(
+        dir.path(),
+        "route-a",
+        &[arction_core::FieldPatch::set(["frer"], &data["interface_routes"][0]["frer"]).unwrap()],
+    )
+    .unwrap();
+    assert_eq!(fs::read_to_string(file).unwrap(), expected);
 }

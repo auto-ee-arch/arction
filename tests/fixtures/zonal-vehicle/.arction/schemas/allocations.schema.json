@@ -83,6 +83,57 @@
           "$ref": "#/definitions/SlugId",
           "description": "Domain ID this InterfaceRoute belongs to."
         },
+        "frer": {
+          "additionalProperties": false,
+          "properties": {
+            "elimination_node": {
+              "$ref": "#/definitions/SlugId"
+            },
+            "max_differential_delay_us": {
+              "maximum": 4294967295,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "replication_node": {
+              "$ref": "#/definitions/SlugId"
+            },
+            "sequence_recovery": {
+              "additionalProperties": false,
+              "properties": {
+                "algorithm": {
+                  "enum": [
+                    "vector",
+                    "match"
+                  ],
+                  "type": "string"
+                },
+                "history_length": {
+                  "maximum": 4294967295,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "reset_timeout_ms": {
+                  "maximum": 4294967295,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "algorithm",
+                "history_length",
+                "reset_timeout_ms"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "replication_node",
+            "elimination_node",
+            "max_differential_delay_us",
+            "sequence_recovery"
+          ],
+          "type": "object"
+        },
         "id": {
           "$ref": "#/definitions/SlugId"
         },

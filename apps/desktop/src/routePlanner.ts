@@ -130,6 +130,27 @@ export function ethernetTopology(model: Model): Model {
   return { ...model, networks, links };
 }
 
+export function commonMemberNodes(model: Model, draft: Draft) {
+  const { producer, targets } = endpoints(model, draft.interface);
+  if (!producer.node) return [];
+  const graph = adjacency(ethernetTopology(model));
+  const primary = (draft.path ?? "").split(",").map(id => id.trim()).filter(Boolean);
+  const copies: string[][] = JSON.parse(draft.redundant_paths || "[]");
+  const members = [primary, ...copies].map(hops => {
+    const member = walk(graph, producer.node!, hops);
+    if (!member) return new Set<string>();
+    // A standalone Network hop implicitly includes the consumer attachment.
+    if (hops.length === 1 && targets.length === 1 && member.at === hops[0] &&
+        graph.get(member.at)?.some(step => step.to === targets[0])) {
+      member.seen.add(targets[0]);
+    }
+    return member.seen;
+  });
+  const nodes = new Map(model.nodes.map(node => [node.id, node]));
+  return [...members[0]].filter(id => nodes.has(id) && members.every(path => path.has(id)))
+    .map(id => nodes.get(id)!);
+}
+
 export function planRoute(m: Model, draft: Draft, otherMembers: string[][] = []) {
   const info = endpoints(m, draft.interface);
   const { producer, targets, group } = info;

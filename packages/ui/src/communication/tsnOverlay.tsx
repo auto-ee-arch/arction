@@ -37,6 +37,8 @@ export function tsnOverlay(
     .filter((r) => r.redundant_paths?.length)
     .sort((a, b) => a.id.localeCompare(b.id));
   const selected = choices.find((r) => r.id === selectedId) ?? choices[0];
+  const frer = selected?.frer;
+  const recovery = frer?.sequence_recovery;
   const routes = choices
     .filter((route) => route === selected)
     .map((route) => {
@@ -109,6 +111,15 @@ export function tsnOverlay(
           </select>
         </label>
       )}
+      {frer && recovery && (
+        <span className="arction-frer-settings">
+          <strong>802.1CB · {frer.replication_node} → {frer.elimination_node}</strong>
+          <span>Δ ≤ {frer.max_differential_delay_us} µs</span>
+          <span>{recovery.algorithm === "vector" ? "Vector" : "Match"}</span>
+          <span>History {recovery.history_length}</span>
+          <span>Reset {recovery.reset_timeout_ms} ms</span>
+        </span>
+      )}
       {routes}
     </div>
   );
@@ -121,6 +132,8 @@ export function tsnOverlay(
         const labels = ports.get(node.id);
         const badge = [
           gm.length && `GM · ${gm.map((d) => d.domain).join(", ")}`,
+          frer?.replication_node === node.id && "Replicate",
+          frer?.elimination_node === node.id && "Eliminate",
           shared.has(node.id) && "Shared",
         ]
           .filter(Boolean)

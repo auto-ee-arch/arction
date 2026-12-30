@@ -1497,7 +1497,33 @@ pub struct FunctionAllocation {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct Frer {
+    pub replication_node: String,
+    pub elimination_node: String,
+    pub max_differential_delay_us: u32,
+    pub sequence_recovery: SequenceRecovery,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SequenceRecovery {
+    pub algorithm: RecoveryAlgorithm,
+    pub history_length: u32,
+    pub reset_timeout_ms: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecoveryAlgorithm {
+    Vector,
+    Match,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct InterfaceRoute {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frer: Option<Frer>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub redundant_paths: Vec<Vec<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

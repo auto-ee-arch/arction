@@ -480,7 +480,19 @@ export interface FunctionAllocation extends OwnedBundleFields {
   partition?: string | null;
 }
 
+export interface Frer {
+  replication_node: string;
+  elimination_node: string;
+  max_differential_delay_us: number;
+  sequence_recovery: {
+    algorithm: "vector" | "match";
+    history_length: number;
+    reset_timeout_ms: number;
+  };
+}
+
 export interface InterfaceRoute extends OwnedBundleFields {
+  frer?: Frer;
   redundant_paths?: string[][];
   shared_points?: string[];
   id: string;

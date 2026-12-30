@@ -557,7 +557,11 @@ frames:
     }
   });
 
-  it.each(budgetWarningProjects)("shows both budget warnings as Problems in $name offline", async ({ project }) => {
+  const example3 = process.env.ARCTION_EXAMPLE3_DIR;
+  it.each([
+    ...budgetWarningProjects,
+    ...(example3 ? [{ name: "ee-arch-example3", project: example3 }] : []),
+  ])("shows budget warnings as Problems in $name offline", async ({ project }) => {
     const bridge = startIpcBridge();
     const session = await openOfflineDesktopSession(browser, bridge);
     try {
@@ -565,7 +569,11 @@ frames:
       await page.getByLabel("Architecture Project Path").fill(project);
       await page.getByText("Open Path").click();
       const problems = page.getByTestId("problems-section");
-      await problems.getByRole("heading", { name: "Problems (2)" }).waitFor();
+      const count = project === example3 ? 3 : 2;
+      await problems.getByRole("heading", { name: `Problems (${count})` }).waitFor();
+      if (project === example3) {
+        await problems.getByText("reprogramming_budget_warning").waitFor();
+      }
       await problems.getByText("compute_partition_budget_warning").waitFor();
       await problems.getByText("network_budget_warning").click();
       const inspector = page.getByTestId("entity-inspector");

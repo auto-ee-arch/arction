@@ -354,7 +354,7 @@ fn write_bundled_matrix_exports(
         }
         let bytes = crate::matrix::render_communication_matrix(&matrix, format)
             .map_err(|err| BuildPagesError::IoError(err.to_string()))?;
-        fs::write(&dest, bytes).map_err(|err| {
+        crate::mutation::atomic_write_file(&dest, &bytes).map_err(|err| {
             BuildPagesError::IoError(format!(
                 "failed to write bundled matrix export '{}': {err}",
                 dest.display()

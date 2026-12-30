@@ -430,7 +430,13 @@ pub fn write_matrix_export(
     };
 
     let bytes = export_communication_matrix(project_root, format, options)?;
-    write_export_bytes(&target, &bytes)?;
+    if target.is_symlink() && !matches!(format, MatrixExportFormat::Dbc | MatrixExportFormat::Ldf) {
+        let link = fs::read_link(&target).map_err(|e| MatrixExportError::IoError(e.to_string()))?;
+        let resolved = fs::canonicalize(&target).unwrap_or_else(|_| target.with_file_name(link));
+        write_export_bytes(&resolved, &bytes)?;
+    } else {
+        write_export_bytes(&target, &bytes)?;
+    }
     Ok((target, bytes.len()))
 }
 
@@ -440,17 +446,7 @@ pub(crate) fn write_export_bytes(target: &Path, bytes: &[u8]) -> Result<(), Matr
             target.display().to_string(),
         ));
     }
-    if let Some(parent) = target.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).map_err(|err| {
-                MatrixExportError::IoError(format!(
-                    "failed to create directory '{}': {err}",
-                    parent.display()
-                ))
-            })?;
-        }
-    }
-    fs::write(target, bytes).map_err(|err| {
+    crate::mutation::atomic_write_file(target, bytes).map_err(|err| {
         MatrixExportError::IoError(format!("failed to write '{}': {err}", target.display()))
     })?;
     Ok(())

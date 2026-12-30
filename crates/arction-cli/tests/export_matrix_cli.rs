@@ -780,3 +780,62 @@ fn export_single_matching_bus_to_named_file_and_reject_wrong_protocol() {
     assert!(!run_cli(&invalid).status.success());
     assert_eq!(fs::read_to_string(target).unwrap(), saved);
 }
+
+#[test]
+fn export_replaces_hard_links_without_modifying_sources() {
+    for (command, output, target) in [
+        ("export-matrix", "one.dbc", "one.dbc"),
+        ("export-matrix", "dir", "dir/net-canfd.dbc"),
+        ("build-pages", "dir", "dir/exports/net-canfd.dbc"),
+        ("build-pages", "dir", "dir/exports/communication-matrix.csv"),
+    ] {
+        let dir = TempDir::new().unwrap();
+        copy_tree(&golden_dir().join("matrix-fixture"), dir.path());
+        let src = dir.path().join("communication/matrix.yaml");
+        let before = fs::read(&src).unwrap();
+        let dst = dir.path().join(target);
+        fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        fs::hard_link(&src, &dst).unwrap();
+        let path = dir.path().join(output);
+        let mut args = vec![
+            command,
+            dir.path().to_str().unwrap(),
+            "--out",
+            path.to_str().unwrap(),
+        ];
+        if command == "export-matrix" {
+            args.extend(["--format", "dbc"]);
+        }
+        assert!(run_cli(&args).status.success());
+        assert!(fs::read(src).unwrap() == before, "{target}");
+        assert!(fs::read(dst).unwrap() != before);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn export_follows_safe_symlinks_only() {
+    use std::os::unix::fs::symlink;
+    let dir = TempDir::new().unwrap();
+    let project = golden_dir().join("matrix-fixture");
+    for format in ["csv", "xlsx", "html"] {
+        let link = dir.path().join(format!("latest.{format}"));
+        let args = [
+            "export-matrix",
+            project.to_str().unwrap(),
+            "--format",
+            format,
+            "--out",
+            link.to_str().unwrap(),
+        ];
+        for (target, ok) in [("artifact.csv", true), ("source.yaml", false)] {
+            let file = dir.path().join(target);
+            fs::write(&file, "original").unwrap();
+            symlink(target, &link).unwrap();
+            assert_eq!(run_cli(&args).status.success(), ok);
+            assert!(link.is_symlink());
+            assert_eq!(fs::read(file).unwrap() != b"original", ok);
+            fs::remove_file(&link).unwrap();
+        }
+    }
+}

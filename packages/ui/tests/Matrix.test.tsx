@@ -1018,3 +1018,114 @@ it("clears incompatible Network filter on diagnostic selection, surfaces route o
   )!;
   expect(lowFront79.textContent).toContain("diagnostic_can_id_collision");
 });
+
+it("uses Core-derived usable bit width for E2E-protected opaque Signals and scopes SocketConnections to actual carrier networks (S6/F5, F8)", () => {
+  const bundle = vehicle();
+  bundle.model.networks.push(
+    {
+      ...source,
+      id: "net-eth-a",
+      name: "Eth Segment A",
+      technology: "ethernet",
+      topology: "switched",
+      max_bandwidth_mbps: 1000,
+      domain: "domain-platform",
+    },
+    {
+      ...source,
+      id: "net-eth-b",
+      name: "Eth Segment B",
+      technology: "ethernet",
+      topology: "switched",
+      max_bandwidth_mbps: 1000,
+      domain: "domain-platform",
+    },
+  );
+  bundle.model.interfaces.push({
+    ...source,
+    id: "if-headlamp-opaque",
+    name: "Headlamp Opaque",
+    kind: "signal",
+    domain: "domain-adas",
+    producer: "fn-perception",
+    consumers: ["fn-sensor-fusion"],
+    bandwidth_mbps: 0.01,
+    resolved_owner: "team-adas",
+  });
+  bundle.model.pdus = [
+    ...(bundle.model.pdus ?? []),
+    {
+      ...source,
+      id: "pdu-headlamp-e2e",
+      name: "Headlamp Protected PDU",
+      length_kind: "fixed",
+      length_bytes: 8,
+      e2e: { reserved_bits: 8 },
+      mappings: [{ interface: "if-headlamp-opaque", start_bit: 0, byte_order: "little_endian" }],
+    },
+  ];
+  bundle.pdu_mapping_bits = {
+    ...(bundle.pdu_mapping_bits ?? {}),
+    "pdu-headlamp-e2e": [56],
+  };
+  bundle.model.frames = [
+    ...(bundle.model.frames ?? []),
+    {
+      ...source,
+      id: "frame-headlamp-e2e",
+      name: "Headlamp Protected Frame",
+      network: "net-canfd-front",
+      pdu: "pdu-headlamp-e2e",
+      length_bytes: 8,
+      can_id: 0x255,
+      id_format: "standard",
+      fd: true,
+      brs: true,
+      send_type: "cyclic",
+      cycle_ms: 50,
+      transmitter: "node-front-radar",
+      resolved_owner: "team-adas",
+    },
+  ];
+  bundle.budgets.network.routes["if-headlamp-opaque"] = {
+    interface_id: "if-headlamp-opaque",
+    avg_mbps: 0.01,
+    peak_mbps: 0.01,
+    kind: "inferred",
+    traversed_networks: ["net-canfd-front", "net-eth-a", "net-eth-b"],
+    traversed_links: [],
+  };
+  bundle.model.socket_connections = [
+    ...(bundle.model.socket_connections ?? []),
+    {
+      ...source,
+      id: "sock-carrier-a",
+      name: "Carrier A Socket",
+      protocol: "udp",
+      pdus: ["pdu-headlamp-e2e"],
+      provider: { node: "node-zcu-front", ip: "10.1.0.1", l4_port: "dynamic" },
+      consumers: [{ node: "node-ccu", ip: "10.1.0.2", l4_port: 5001 }],
+      resolved_owner: "team-platform",
+    },
+  ];
+  bundle.socket_carrier_networks = {
+    ...(bundle.socket_carrier_networks ?? {}),
+    "sock-carrier-a": ["net-eth-a"],
+  };
+
+  render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
+
+  // S6/F5: CAN tab must display 56 bits (not 64 bits) for E2E-protected opaque Signal
+  const canTable = screen.getByRole("table", { name: "Frames" });
+  const headlampRow = within(canTable).getByRole("row", { name: /Headlamp Protected Frame/ });
+  expect(headlampRow.textContent).toContain("0 / 56 bits");
+  expect(headlampRow.textContent).not.toContain("0 / 64 bits");
+
+  // F8: Socket tab filtered to net-eth-b must NOT include sock-carrier-a, while net-eth-a MUST include it
+  fireEvent.click(screen.getByRole("tab", { name: "Socket (UDP/TCP)" }));
+  const sockTable = screen.getByRole("table", { name: "SocketConnections" });
+  fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "net-eth-b" } });
+  expect(within(sockTable).queryByRole("row", { name: /Carrier A Socket/ })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "net-eth-a" } });
+  expect(within(sockTable).getByRole("row", { name: /Carrier A Socket/ })).toBeTruthy();
+});

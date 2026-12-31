@@ -43,7 +43,9 @@ pub struct ValidationOutput {
 }
 
 pub fn validate_project(project: &LoadedProject) -> ValidationOutput {
-    let budget = if project.interfaces.iter().any(|i| i.item.tsn_stream.is_some()) {
+    let budget = if project.interfaces.iter().any(|i| i.item.tsn_stream.is_some())
+        || !project.frames.is_empty()
+    {
         crate::network_budget::evaluate_network_budget(project).report
     } else {
         Default::default()
@@ -57,7 +59,7 @@ pub(crate) fn validate_with_budget(
 ) -> ValidationOutput {
     let mut problems = Vec::new();
     validate_manifest(project, &mut problems);
-    communication::validate(project, &mut problems);
+    communication::validate(project, budget, &mut problems);
     validate_ids(project, &mut problems);
     validate_names_and_handles(project, &mut problems);
     let networks = project.port_networks();
@@ -1349,6 +1351,28 @@ fn validate_references(
                 &p.item.id,
                 p.item.owner.as_deref(),
                 p.item.domain.as_deref(),
+            );
+        }
+        for f in &project.frames {
+            check_owner_and_domain_refs(
+                problems,
+                &team_ids,
+                &domain_ids,
+                ProblemSite::from_sourced(f),
+                &f.item.id,
+                f.item.owner.as_deref(),
+                None,
+            );
+        }
+        for t in &project.schedule_tables {
+            check_owner_and_domain_refs(
+                problems,
+                &team_ids,
+                &domain_ids,
+                ProblemSite::from_sourced(t),
+                &t.item.id,
+                t.item.owner.as_deref(),
+                None,
             );
         }
         for s in &project.socket_connections {

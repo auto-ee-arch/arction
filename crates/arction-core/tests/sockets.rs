@@ -1769,3 +1769,85 @@ socket_connections:
         problems
     );
 }
+
+#[test]
+fn unicast_socket_rejects_forbidden_path_vlan_and_interface_vlan_conflict() {
+    // 1. Exact F3 case: Interface declares vlan_id: 10, Link restricts allowed_vlans: [10],
+    //    unicast SocketConnection declares vlan_id: 20 with valid VLAN 20 endpoint IPs.
+    let nets_restricted = DEFAULT_NETWORKS.replace(
+        "  - {id: link-zcu-ccu, name: ZCU-CCU, from_node: node-zcu, from_port: eth0, to_node: node-ccu, to_port: eth0, network: net-eth, max_bandwidth_mbps: 1000.0, domain: domain-platform}",
+        "  - {id: link-zcu-ccu, name: ZCU-CCU, from_node: node-zcu, from_port: eth0, to_node: node-ccu, to_port: eth0, network: net-eth, max_bandwidth_mbps: 1000.0, domain: domain-platform, ethernet: {allowed_vlans: [10]}}",
+    );
+    let comm_v20 = format!(
+        r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-bad-vlan
+    name: Conflicting VLAN 20 Socket
+    protocol: udp
+    network: net-eth
+    vlan_id: 20
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.20.0.20, l4_port: dynamic}}
+    consumers:
+      - {{node: node-ccu, ip: 10.20.0.10, l4_port: 5001}}
+"#
+    );
+    let dir1 = eth_project(2, "", &nets_restricted, &comm_v20);
+    let r1 = check_project(dir1.path());
+    assert!(
+        r1.problems.iter().any(|p| {
+            p.entity_id.as_deref() == Some("sock-bad-vlan")
+                && (p.code == "vlan_unreachable" || p.code == "vlan_conflict")
+        }),
+        "expected VLAN error on sock-bad-vlan, got {:?}",
+        r1.problems
+    );
+    assert!(
+        r1.problems.iter().any(|p| {
+            p.code == "unpacked_interface" && p.entity_id.as_deref() == Some("if-radar-obj")
+        }),
+        "socket on forbidden VLAN must not mark if-radar-obj as packed, got {:?}",
+        r1.problems
+    );
+
+    // 2. Interface omits vlan_id (no explicit hard constraint), link allows only [10],
+    //    unicast SocketConnection declares vlan_id: 20 -> must still fail vlan_unreachable!
+    let dir2 = eth_project(2, "", &nets_restricted, &comm_v20);
+    let logical_path = dir2.path().join("logical/adas.yaml");
+    let logical = fs::read_to_string(&logical_path).unwrap().replacen(
+        "  - id: if-radar-obj\n    name: Radar Objects\n    kind: signal\n    domain: domain-adas\n    producer: fn-zone\n    consumers: [fn-perc]\n    vlan_id: 10\n",
+        "  - id: if-radar-obj\n    name: Radar Objects\n    kind: signal\n    domain: domain-adas\n    producer: fn-zone\n    consumers: [fn-perc]\n",
+        1,
+    );
+    fs::write(&logical_path, logical).unwrap();
+    let r2 = check_project(dir2.path());
+    assert!(
+        r2.problems.iter().any(|p| {
+            p.entity_id.as_deref() == Some("sock-bad-vlan") && p.code == "vlan_unreachable"
+        }),
+        "unicast socket on path-forbidden VLAN 20 must emit vlan_unreachable, got {:?}",
+        r2.problems
+    );
+
+    // 3. Even if link permits BOTH [10, 20], Interface.vlan_id: 10 is a hard constraint so
+    //    SocketConnection.vlan_id: 20 must still be rejected!
+    let nets_both = DEFAULT_NETWORKS.replace(
+        "  - {id: link-zcu-ccu, name: ZCU-CCU, from_node: node-zcu, from_port: eth0, to_node: node-ccu, to_port: eth0, network: net-eth, max_bandwidth_mbps: 1000.0, domain: domain-platform}",
+        "  - {id: link-zcu-ccu, name: ZCU-CCU, from_node: node-zcu, from_port: eth0, to_node: node-ccu, to_port: eth0, network: net-eth, max_bandwidth_mbps: 1000.0, domain: domain-platform, ethernet: {allowed_vlans: [10, 20]}}",
+    );
+    let dir3 = eth_project(2, "", &nets_both, &comm_v20);
+    // Allow VLAN 20 on node ports too so only the Interface hard constraint conflicts
+    let nodes_path = dir3.path().join("physical/nodes/nodes.yaml");
+    let nodes_src = fs::read_to_string(&nodes_path)
+        .unwrap()
+        .replace("pvid: 10", "pvid: 10, tagged_vlans: [20]");
+    fs::write(&nodes_path, nodes_src).unwrap();
+    let r3 = check_project(dir3.path());
+    assert!(
+        r3.problems.iter().any(|p| {
+            p.entity_id.as_deref() == Some("sock-bad-vlan") && p.code == "vlan_conflict"
+        }),
+        "socket VLAN 20 conflicting with Interface.vlan_id 10 must emit vlan_conflict, got {:?}",
+        r3.problems
+    );
+}

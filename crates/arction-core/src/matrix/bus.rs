@@ -397,24 +397,101 @@ pub(super) fn ldf(
             if s.values.is_empty() {
                 let scale = s.factor.unwrap_or(1.);
                 let offset = s.offset.unwrap_or(0.);
-                let raw_max = (1_u64 << len) - 1;
-                let raw = |v: f64| (((v - offset) / scale).round() as u64).min(raw_max);
-                let low = s.min.map(raw).unwrap_or(0);
-                let high = s.max.map(raw).unwrap_or(raw_max);
-                writeln!(
-                    encodings,
-                    "        physical_value, {}, {}, {scale}, {offset}, \"{}\";",
-                    low.min(high),
-                    low.max(high),
-                    escaped(&s.unit)
-                )
-                .unwrap();
-            } else {
-                for (value, label) in &s.values {
-                    let value = enum_key(s, value, len, false)?;
+                if !scale.is_finite() || scale == 0.0 || !offset.is_finite() {
+                    return Err(MatrixExportError::InvalidBus(format!(
+                        "{}: invalid LIN scaling (factor={scale}, offset={offset})",
+                        s.element_or_interface_id
+                    )));
+                }
+                let unit = escaped(&s.unit);
+                if kind == SignalType::Signed {
+                    let signed_min = -(1_i64 << (len - 1));
+                    let signed_max = (1_i64 << (len - 1)) - 1;
+                    let modulus = 1_i64 << len;
+                    let to_raw = |v: f64| -> Result<i64, MatrixExportError> {
+                        let r = ((v - offset) / scale).round();
+                        if !r.is_finite() || r < signed_min as f64 || r > signed_max as f64 {
+                            return Err(MatrixExportError::InvalidBus(format!(
+                                "{}: physical bound {v} maps to raw {r}, outside {len}-bit signed range [{signed_min}, {signed_max}]",
+                                s.element_or_interface_id
+                            )));
+                        }
+                        Ok(r as i64)
+                    };
+                    let (raw_lo, raw_hi) = match (s.min, s.max) {
+                        (Some(lo), Some(hi)) => {
+                            let a = to_raw(lo)?;
+                            let b = to_raw(hi)?;
+                            (a.min(b), a.max(b))
+                        }
+                        (Some(lo), None) if scale > 0.0 => (to_raw(lo)?, signed_max),
+                        (Some(lo), None) => (signed_min, to_raw(lo)?),
+                        (None, Some(hi)) if scale > 0.0 => (signed_min, to_raw(hi)?),
+                        (None, Some(hi)) => (to_raw(hi)?, signed_max),
+                        (None, None) => (signed_min, signed_max),
+                    };
+                    if raw_hi >= 0 {
+                        let lo = raw_lo.max(0) as u64;
+                        let hi = raw_hi as u64;
+                        writeln!(
+                            encodings,
+                            "        physical_value, {lo}, {hi}, {scale}, {offset}, \"{unit}\";"
+                        )
+                        .unwrap();
+                    }
+                    if raw_lo < 0 {
+                        let lo = (raw_lo + modulus) as u64;
+                        let hi = (raw_hi.min(-1) + modulus) as u64;
+                        let neg_offset = offset - (modulus as f64) * scale;
+                        writeln!(
+                            encodings,
+                            "        physical_value, {lo}, {hi}, {scale}, {neg_offset}, \"{unit}\";"
+                        )
+                        .unwrap();
+                    }
+                } else {
+                    let raw_max = (1_u64 << len) - 1;
+                    let to_raw = |v: f64| -> Result<u64, MatrixExportError> {
+                        let r = ((v - offset) / scale).round();
+                        if !r.is_finite() || r < 0.0 || r > raw_max as f64 {
+                            return Err(MatrixExportError::InvalidBus(format!(
+                                "{}: physical bound {v} maps to raw {r}, outside {len}-bit unsigned range [0, {raw_max}]",
+                                s.element_or_interface_id
+                            )));
+                        }
+                        Ok(r as u64)
+                    };
+                    let (low, high) = match (s.min, s.max) {
+                        (Some(lo), Some(hi)) => {
+                            let a = to_raw(lo)?;
+                            let b = to_raw(hi)?;
+                            (a.min(b), a.max(b))
+                        }
+                        (Some(lo), None) if scale > 0.0 => (to_raw(lo)?, raw_max),
+                        (Some(lo), None) => (0, to_raw(lo)?),
+                        (None, Some(hi)) if scale > 0.0 => (0, to_raw(hi)?),
+                        (None, Some(hi)) => (to_raw(hi)?, raw_max),
+                        (None, None) => (0, raw_max),
+                    };
                     writeln!(
                         encodings,
-                        "        logical_value, {value}, \"{}\";",
+                        "        physical_value, {low}, {high}, {scale}, {offset}, \"{unit}\";"
+                    )
+                    .unwrap();
+                }
+            } else {
+                let signed = kind == SignalType::Signed;
+                let modulus = 1_i128 << len;
+                for (value, label) in &s.values {
+                    let value = enum_key(s, value, len, signed)?;
+                    let wire = if value < 0 {
+                        (value + modulus) as u64
+                    } else {
+                        value as u64
+                    };
+                    writeln!(
+                        encodings,
+                        "        logical_value, {wire}, \"{}\";",
                         escaped(label)
                     )
                     .unwrap();

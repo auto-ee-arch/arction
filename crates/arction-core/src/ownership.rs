@@ -89,21 +89,33 @@ impl LoadedProject {
                 .iter()
                 .map(|n| (&n.item.id, n.item.domain()))
                 .collect();
-            for (id, network, file, span) in self
+            for (id, network, owner, file, span) in self
                 .frames
                 .iter()
-                .map(|s| (&s.item.id, &s.item.network, &s.file, s.span))
-                .chain(
-                    self.schedule_tables
-                        .iter()
-                        .map(|s| (&s.item.id, &s.item.network, &s.file, s.span)),
-                )
+                .map(|s| {
+                    (
+                        &s.item.id,
+                        &s.item.network,
+                        s.item.owner.as_deref(),
+                        &s.file,
+                        s.span,
+                    )
+                })
+                .chain(self.schedule_tables.iter().map(|s| {
+                    (
+                        &s.item.id,
+                        &s.item.network,
+                        s.item.owner.as_deref(),
+                        &s.file,
+                        s.span,
+                    )
+                }))
             {
                 f(
                     OwnedEntityRef {
                         id,
                         file,
-                        owner: None,
+                        owner,
                         domain: domains.get(network).copied().flatten(),
                     },
                     span.map(|s| s.start_line),

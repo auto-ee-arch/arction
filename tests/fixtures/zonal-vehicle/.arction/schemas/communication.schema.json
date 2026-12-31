@@ -117,6 +117,9 @@
         "network": {
           "$ref": "#/definitions/SlugId"
         },
+        "owner": {
+          "$ref": "#/definitions/SlugId"
+        },
         "pdu": {
           "$ref": "#/definitions/SlugId"
         },
@@ -195,6 +198,7 @@
           "type": "number"
         },
         "depth": {
+          "maximum": 4294967295,
           "minimum": 1,
           "type": "integer"
         },
@@ -332,6 +336,9 @@
         "network": {
           "$ref": "#/definitions/SlugId"
         },
+        "owner": {
+          "$ref": "#/definitions/SlugId"
+        },
         "pdu": {
           "$ref": "#/definitions/SlugId"
         },
@@ -450,6 +457,9 @@
           "type": "string"
         },
         "network": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "owner": {
           "$ref": "#/definitions/SlugId"
         },
         "slots": {
@@ -1047,6 +1057,7 @@
           "type": "integer"
         },
         "ttl_s": {
+          "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
         }

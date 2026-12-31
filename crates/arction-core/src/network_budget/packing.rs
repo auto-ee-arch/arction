@@ -157,7 +157,7 @@ pub(crate) struct PackingCompletenessIndex<'a> {
     signal_packing: SignalPackingIndex<'a>,
     mapped_elements: BTreeSet<&'a str>,
     framed_segments: BTreeMap<String, BTreeSet<String>>,
-    bound_services: BTreeSet<&'a str>,
+    bound_services: BTreeMap<&'a str, (&'a str, BTreeSet<&'a str>)>,
     sockets_by_pdu: BTreeMap<String, Vec<Cow<'a, SocketConnection>>>,
 }
 
@@ -188,11 +188,17 @@ impl<'a> PackingCompletenessIndex<'a> {
                 .or_default()
                 .insert(f.item.network.clone());
         }
-        let bound_services = project
-            .service_bindings
-            .iter()
-            .map(|sb| sb.item.interface.as_str())
-            .collect();
+        let mut bound_services: BTreeMap<&'a str, (&'a str, BTreeSet<&'a str>)> = BTreeMap::new();
+        for sb in &project.service_bindings {
+            bound_services
+                .entry(sb.item.interface.as_str())
+                .or_insert_with(|| {
+                    (
+                        sb.item.id.as_str(),
+                        sb.item.consumers.iter().map(|c| c.node.as_str()).collect(),
+                    )
+                });
+        }
         let mut sockets_by_pdu: BTreeMap<String, Vec<Cow<'a, SocketConnection>>> = BTreeMap::new();
         for sc in &project.socket_connections {
             for pdu_id in &sc.item.pdus {
@@ -246,6 +252,7 @@ impl<'a> PackingCompletenessIndex<'a> {
     pub(crate) fn uncovered_eth_links<'t>(
         &self,
         pdu: &str,
+        iface_vlan: Option<u16>,
         route: &ResolvedInterfaceRoute,
         topo: &SocketTopologyContext<'t>,
     ) -> BTreeSet<&'t str> {
@@ -265,10 +272,11 @@ impl<'a> PackingCompletenessIndex<'a> {
             for sc in sockets {
                 for link in socket_covered_eth_links(
                     sc,
+                    iface_vlan,
+                    route.vlan_id,
                     &traversed_net_set,
                     &route_eth_links,
-                    topo.links,
-                    topo.bindings,
+                    topo,
                 ) {
                     remaining.remove(link);
                 }
@@ -277,11 +285,28 @@ impl<'a> PackingCompletenessIndex<'a> {
         remaining
     }
 
-    fn check_service_packing(&self, iface: &Interface) -> Vec<String> {
-        if self.bound_services.contains(iface.id.as_str()) {
+    fn check_service_packing(
+        &self,
+        iface: &Interface,
+        producer_node: &str,
+        fn_to_node: &BTreeMap<&str, &str>,
+    ) -> Vec<String> {
+        let Some((sb_id, bound_consumers)) = self.bound_services.get(iface.id.as_str()) else {
+            return vec!["missing ServiceBinding".to_string()];
+        };
+        let missing: BTreeSet<&str> = iface
+            .consumers
+            .iter()
+            .filter_map(|c_fn| fn_to_node.get(c_fn.as_str()).copied())
+            .filter(|&c_node| c_node != producer_node && !bound_consumers.contains(c_node))
+            .collect();
+        if missing.is_empty() {
             Vec::new()
         } else {
-            vec!["missing ServiceBinding".to_string()]
+            vec![format!(
+                "ServiceBinding '{sb_id}' is missing consumer endpoint(s) for Node(s): {}",
+                missing.into_iter().collect::<Vec<_>>().join(", ")
+            )]
         }
     }
 
@@ -327,7 +352,7 @@ impl<'a> PackingCompletenessIndex<'a> {
                 }
             }
 
-            let uncovered = self.uncovered_eth_links(pdu_id, route, topo);
+            let uncovered = self.uncovered_eth_links(pdu_id, iface.vlan_id, route, topo);
             if !uncovered.is_empty() {
                 reasons.push(format!(
                     "PDU '{pdu_id}' is missing a SocketConnection on Ethernet segment ({})",
@@ -371,7 +396,7 @@ pub(super) fn compute_unpacked_interfaces<'a>(
         }
 
         let reasons = match iface.kind {
-            InterfaceKind::Service => index.check_service_packing(iface),
+            InterfaceKind::Service => index.check_service_packing(iface, p_node, fn_to_node),
             InterfaceKind::Signal => index.check_signal_packing(iface, routes, topo),
         };
 

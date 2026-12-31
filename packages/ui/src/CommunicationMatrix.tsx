@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { isCanBusNetwork, isLinBusNetwork } from "./busProtocol";
+import { canDlcCode, isCanBusNetwork, isLinBusNetwork } from "./busProtocol";
 import { isMulticastIp } from "./ipAddressing";
 import { formatVlanWithSubnet } from "./vlan";
 import type { IndexedEntity } from "./search";
@@ -76,7 +76,7 @@ function serviceMatchesNetworkId(
 }
 
 function dlc(bytes: number) {
-  return [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64].indexOf(bytes);
+  return canDlcCode(bytes);
 }
 
 function EndpointCell({ ep }: { ep: SocketEndpoint | ServiceEndpoint }) {
@@ -109,9 +109,20 @@ function socketMatchesNetworkId(
   pdus: Map<string, NonNullable<PagesModelBundle["model"]["pdus"]>[number]>,
   elements: Map<string, { s: PagesModelBundle["model"]["interfaces"][number]; e: NonNullable<PagesModelBundle["model"]["interfaces"][number]["data_elements"]>[number] }>,
   routes: PagesModelBundle["budgets"]["network"]["routes"],
+  socketCarrierNetworks?: PagesModelBundle["socket_carrier_networks"],
+  networksById?: Map<string, PagesModelBundle["model"]["networks"][number]>,
 ): boolean {
   if (!netId) return true;
   if (sc.network) return sc.network === netId;
+  if (socketCarrierNetworks && Object.prototype.hasOwnProperty.call(socketCarrierNetworks, sc.id)) {
+    return socketCarrierNetworks[sc.id].includes(netId);
+  }
+  if (networksById) {
+    const net = networksById.get(netId);
+    if (!net || !isEthernetNetwork(net)) {
+      return false;
+    }
+  }
   for (const pduId of sc.pdus) {
     const pdu = pdus.get(pduId);
     for (const m of pdu?.mappings ?? []) {
@@ -169,9 +180,19 @@ export function CommunicationMatrix({
       const elemMap = new Map(
         model.interfaces.flatMap((s) => (s.data_elements ?? []).map((e) => [e.id, { s, e }] as const)),
       );
+      const netMap = new Map(model.networks.map((n) => [n.id, n]));
       setTab("socket");
       setNetwork((prev) =>
-        prev && !socketMatchesNetworkId(matchedSocket, prev, pduMap, elemMap, bundle.budgets.network.routes)
+        prev &&
+        !socketMatchesNetworkId(
+          matchedSocket,
+          prev,
+          pduMap,
+          elemMap,
+          bundle.budgets.network.routes,
+          bundle.socket_carrier_networks,
+          netMap,
+        )
           ? ""
           : prev,
       );
@@ -233,7 +254,9 @@ export function CommunicationMatrix({
     model.links,
     model.pdus,
     model.interfaces,
+    model.networks,
     bundle.budgets.network.routes,
+    bundle.socket_carrier_networks,
     bundle.resolved_diagnostic_routes,
     bundle.derived_diagnostic_can_rows,
   ]);
@@ -252,7 +275,17 @@ export function CommunicationMatrix({
   const schedules = (model.schedule_tables ?? []).filter(matches);
 
   const sockets = (model.socket_connections ?? []).filter(
-    (sc) => ids.has(sc.id) && socketMatchesNetworkId(sc, active, pdus, elements, bundle.budgets.network.routes),
+    (sc) =>
+      ids.has(sc.id) &&
+      socketMatchesNetworkId(
+        sc,
+        active,
+        pdus,
+        elements,
+        bundle.budgets.network.routes,
+        bundle.socket_carrier_networks,
+        networksById,
+      ),
   );
   const someipBindings = (model.service_bindings ?? []).filter(
     (sb) =>
@@ -268,10 +301,21 @@ export function CommunicationMatrix({
   );
 
   function row(frame: Frame, mapping?: SignalMapping, index = 0) {
+    const pdu = pdus.get(frame.pdu);
     const target = mapping?.element ? elements.get(mapping.element) : undefined;
     const element = target?.e;
     const signal = target?.s ?? signals.get(mapping?.interface ?? "");
-    const width = element?.length_bits ?? (signal?.payload_bytes ?? frame.length_bytes) * 8;
+    const derivedWidth = mapping ? bundle.pdu_mapping_bits?.[frame.pdu]?.[index] : undefined;
+    const reservedBits = (pdu?.e2e?.reserved_bits ?? 0) + (pdu?.secoc?.reserved_bits ?? 0);
+    const fallbackUsableBits = Math.max(
+      0,
+      ((pdu?.length_kind === "variable" ? pdu.max_length_bytes : pdu?.length_bytes) ?? frame.length_bytes) * 8 -
+        reservedBits,
+    );
+    const width =
+      derivedWidth ??
+      element?.length_bits ??
+      (signal?.payload_bytes != null ? signal.payload_bytes * 8 : fallbackUsableBits);
     const sender = "publisher" in frame ? frame.publisher : frame.transmitter;
     const receivers = new Set<string>();
     const route = signal && bundle.budgets.network.routes[signal.id];

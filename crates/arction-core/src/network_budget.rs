@@ -2,7 +2,9 @@ mod frames;
 mod packing;
 mod sockets;
 pub(crate) use packing::PackingCompletenessIndex;
-pub(crate) use sockets::{segment_vertices, SegVertex, SocketTopologyContext};
+pub(crate) use sockets::{
+    segment_vertices, socket_covered_eth_links, SegVertex, SocketTopologyContext,
+};
 use crate::budget_common::{
     resolve_utilization_breach, resolve_zero_capacity_breach, severity_to_status, BudgetThresholds,
 };
@@ -139,7 +141,8 @@ impl<'a> BudgetTopology<'a> {
         (network, vlan_id): (Option<&str>, Option<u16>),
     ) -> bool {
         let on_network = |id: &str| {
-            eth_links.contains(id) && network.is_none_or(|net| link_network(id) == Some(net))
+            eth_links.contains(id)
+                && network.is_none_or(|net| link_network(id).is_none_or(|eff| eff == net))
         };
         if let Some(vid) = vlan_id {
             return !matches!(
@@ -503,7 +506,7 @@ fn check_ethernet(
 }
 
 #[derive(Default)]
-struct WireVlans {
+pub(crate) struct WireVlans {
     // None leaves the wire unconstrained. An empty set blocks every VID.
     allowed: Option<BTreeSet<u16>>,
     mismatches: BTreeMap<u16, String>,
@@ -1089,9 +1092,11 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             links: &links,
             bindings: &bindings,
             eth_links: &eth_links,
+            wires: Some(&wires),
         };
         let socket_plan = socket_packing.plan_interface(
             &iface.item.id,
+            iface.item.vlan_id,
             vlan_id,
             &traversed_links,
             &traversed_networks,
@@ -1163,6 +1168,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         links: &links,
         bindings: &bindings,
         eth_links: &eth_links,
+        wires: Some(&wires),
     };
     let unpacked_interfaces = project.manifest.supports_v2_packing().then(|| {
         let unpacked =
@@ -1218,6 +1224,9 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                     |link_id| links.get(link_id).and_then(|l| bindings.effective(l)),
                     (net, vid),
                 )
+            },
+            |link_id, vid| {
+                eth_links.contains(link_id) && wires.get(link_id).is_some_and(|w| w.permits(vid))
             },
             &mut problems,
         );

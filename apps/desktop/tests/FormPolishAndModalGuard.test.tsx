@@ -676,3 +676,99 @@ it("reports missing, out-of-range and duplicate VIDs in the Network catalog sepa
   }
   expect(onPatchFields).not.toHaveBeenCalled();
 });
+
+it("enforces CAN-FD DLC and BRS constraints and supports Frame/ScheduleTable owner overrides (S4, F9)", async () => {
+  const { buildEntityPayload, fieldsFor } = await import("../src/authoringFields");
+  const model = createFixtureBundle();
+  model.schema_version = 2;
+  model.model.networks.push({
+    id: "net-lin-door",
+    name: "Door LIN",
+    technology: "lin",
+    topology: "bus",
+    max_bandwidth_mbps: 0.0192,
+    domain: "domain-adas",
+    source_file: "physical/networks.yaml",
+  });
+  model.model.pdus = [
+    {
+      id: "pdu-radar",
+      name: "Radar PDU",
+      length_kind: "fixed",
+      length_bytes: 8,
+      mappings: [],
+      source_file: "communication/can.yaml",
+    },
+  ];
+
+  const baseCanValues = {
+    id: "frame-test",
+    name: "Test Frame",
+    network: "net-canfd-front",
+    pdu: "pdu-radar",
+    length_bytes: "8",
+    can_id: "256",
+    id_format: "standard",
+    fd: "true",
+    brs: "true",
+    send_type: "cyclic",
+    cycle_ms: "20",
+    transmitter: "node-front-radar",
+    owner: "team-adas",
+  };
+
+  // 1. Valid CAN-FD length (12) + owner override succeeds
+  const validFd = { ...baseCanValues, length_bytes: "12" };
+  const validFields = fieldsFor("Frame", model, validFd, true);
+  expect(validFields.some((f) => f.error)).toBe(false);
+  expect(buildEntityPayload(validFields, validFd)).toMatchObject({
+    length_bytes: 12,
+    fd: true,
+    brs: true,
+    owner: "team-adas",
+  });
+
+  // 2. CAN-FD length 9 is invalid DLC -> inline error AND buildEntityPayload rejects
+  const badFdLen = { ...baseCanValues, length_bytes: "9" };
+  const badFdFields = fieldsFor("Frame", model, badFdLen, true);
+  expect(badFdFields.find((f) => f.key === "length_bytes")?.error).toMatch(/DLC/i);
+  expect(() => buildEntityPayload(badFdFields, badFdLen)).toThrow(/DLC/i);
+
+  // 3. Classic CAN (fd: false) length 12 -> inline error AND rejects
+  const badClassicLen = { ...baseCanValues, fd: "false", brs: "false", length_bytes: "12" };
+  const badClassicFields = fieldsFor("Frame", model, badClassicLen, true);
+  expect(badClassicFields.find((f) => f.key === "length_bytes")?.error).toMatch(/Classic CAN|1–8/i);
+  expect(() => buildEntityPayload(badClassicFields, badClassicLen)).toThrow(/Classic CAN|<= 8/i);
+
+  // 4. Classic CAN (fd: false) with brs: true -> brs choices restricted to ["false"], inline error, rejects
+  const badBrs = { ...baseCanValues, fd: "false", brs: "true", length_bytes: "8" };
+  const badBrsFields = fieldsFor("Frame", model, badBrs, true);
+  const brsField = badBrsFields.find((f) => f.key === "brs");
+  expect(brsField?.options?.map((o) => o.value)).toEqual(["false"]);
+  expect(brsField?.error).toMatch(/BRS/i);
+  expect(() => buildEntityPayload(badBrsFields, badBrs)).toThrow(/BRS|valid/i);
+
+  // 5. ScheduleTable form exposes Owner override field and serializes owner (F9)
+  const schedFields = fieldsFor(
+    "ScheduleTable",
+    model,
+    {
+      id: "sched-door",
+      name: "Door Schedule",
+      network: "net-lin-door",
+      slots: JSON.stringify([{ frame: "frame-lin", delay_ms: 10 }]),
+      owner: "team-adas",
+    },
+    true,
+  );
+  expect(schedFields.find((f) => f.key === "owner")).toBeTruthy();
+  expect(
+    buildEntityPayload(schedFields, {
+      id: "sched-door",
+      name: "Door Schedule",
+      network: "net-lin-door",
+      slots: JSON.stringify([{ frame: "frame-lin", delay_ms: 10 }]),
+      owner: "team-adas",
+    }),
+  ).toMatchObject({ owner: "team-adas" });
+});

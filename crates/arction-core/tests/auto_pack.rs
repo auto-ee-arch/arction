@@ -1613,3 +1613,122 @@ fn independent_link_with_no_matching_vlan_catalog_does_not_panic() {
     assert_eq!(plan.ordered_interface_ids, vec!["if-test"]);
     assert!(!dir.path().join("communication/auto-pack.yaml").exists());
 }
+
+#[test]
+fn suggest_pack_avoids_derived_diagnostic_cantp_can_ids() {
+    // Reproduce F6: existing frame uses 0x105; next free CAN ID would be 0x106,
+    // which is occupied by node-target's derived UDS CAN-TP physical_request_id.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_file(root, "arction.yaml", "schema_version: 2\n");
+    write_file(
+        root,
+        "teams.yaml",
+        "teams:\n  - {id: team-adas, name: ADAS}\ndomains:\n  - {id: domain-adas, name: ADAS, default_owner: team-adas}\n",
+    );
+    write_file(
+        root,
+        "physical/nodes/nodes.yaml",
+        concat!(
+            "nodes:\n",
+            "  - id: node-tester\n",
+            "    name: Tester\n",
+            "    kind: ecu\n",
+            "    domain: domain-adas\n",
+            "    diagnostics:\n",
+            "      role: tester\n",
+            "      cantp: {physical_request_id: 0x700, functional_request_id: 0x7DF, response_id: 0x708}\n",
+            "  - id: node-radar\n",
+            "    name: Radar\n",
+            "    kind: sensor\n",
+            "    domain: domain-adas\n",
+            "    diagnostics:\n",
+            "      role: node\n",
+            "      cantp: {physical_request_id: 0x106, response_id: 0x10E}\n",
+            "  - id: node-zcu\n",
+            "    name: ZCU\n",
+            "    kind: ecu\n",
+            "    domain: domain-adas\n",
+        ),
+    );
+    write_file(
+        root,
+        "physical/networks/can.yaml",
+        concat!(
+            "networks:\n",
+            "  - id: net-can\n",
+            "    name: Front CAN-FD\n",
+            "    technology: can_fd\n",
+            "    max_bandwidth_mbps: 5.0\n",
+            "    can_fd: {arbitration_bitrate_kbps: 500, data_bitrate_kbps: 5000}\n",
+            "    domain: domain-adas\n",
+            "links:\n",
+            "  - {id: link-tester, name: Tester Tap, from_node: node-tester, network: net-can, max_bandwidth_mbps: 5.0, domain: domain-adas}\n",
+            "  - {id: link-radar, name: Radar Tap, from_node: node-radar, network: net-can, max_bandwidth_mbps: 5.0, domain: domain-adas}\n",
+            "  - {id: link-zcu, name: ZCU Tap, from_node: node-zcu, network: net-can, max_bandwidth_mbps: 5.0, domain: domain-adas}\n",
+        ),
+    );
+    write_file(
+        root,
+        "logical/signals.yaml",
+        concat!(
+            "functions:\n",
+            "  - {id: fn-radar, name: Radar, domain: domain-adas}\n",
+            "  - {id: fn-zcu, name: ZCU, domain: domain-adas}\n",
+            "interfaces:\n",
+            "  - {id: if-existing, name: Existing, kind: signal, domain: domain-adas, producer: fn-radar, consumers: [fn-zcu], payload_bytes: 8, rate_hz: 20}\n",
+            "  - {id: if-new, name: New, kind: signal, domain: domain-adas, producer: fn-zcu, consumers: [fn-radar], payload_bytes: 8, rate_hz: 20}\n",
+        ),
+    );
+    write_file(
+        root,
+        "allocations/alloc.yaml",
+        concat!(
+            "function_allocations:\n",
+            "  - {id: alloc-radar, function: fn-radar, node: node-radar, domain: domain-adas}\n",
+            "  - {id: alloc-zcu, function: fn-zcu, node: node-zcu, domain: domain-adas}\n",
+        ),
+    );
+    write_file(
+        root,
+        "communication/existing.yaml",
+        concat!(
+            "pdus:\n",
+            "  - id: pdu-existing\n",
+            "    name: Existing PDU\n",
+            "    length_kind: fixed\n",
+            "    length_bytes: 8\n",
+            "    mappings:\n",
+            "      - {interface: if-existing, start_bit: 0, byte_order: little_endian}\n",
+            "frames:\n",
+            "  - id: frame-existing\n",
+            "    name: Existing Frame\n",
+            "    network: net-can\n",
+            "    pdu: pdu-existing\n",
+            "    length_bytes: 8\n",
+            "    can_id: 0x105\n",
+            "    id_format: standard\n",
+            "    fd: true\n",
+            "    brs: true\n",
+            "    send_type: cyclic\n",
+            "    cycle_ms: 50\n",
+            "    transmitter: node-radar\n",
+        ),
+    );
+
+    let plan = suggest_pack(root, &PackOptions::default()).expect("suggest_pack");
+    assert!(
+        !plan.has_conflicts,
+        "auto-pack must avoid diagnostic CAN-TP ID 0x106 without conflicts, got: {:?}",
+        plan.conflict_messages
+    );
+    let assigned_id = plan
+        .draft_yaml
+        .lines()
+        .find(|l| l.trim_start().starts_with("can_id:"))
+        .expect("drafted frame must have can_id");
+    assert!(
+        !assigned_id.contains("262") && !assigned_id.contains("0x106"),
+        "auto-pack must skip diagnostic CAN-TP ID 0x106 (262), got: {assigned_id}"
+    );
+}

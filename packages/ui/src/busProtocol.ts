@@ -32,3 +32,18 @@ export function isCanBusNetwork(
   const proto = busProtocol(network);
   return proto === "can" || proto === "can_fd";
 }
+
+export const CAN_CLASSIC_MAX_LENGTH_BYTES = 8;
+export const CAN_FD_DLC_LENGTHS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64] as const;
+
+export function canDlcCode(lengthBytes: number): number {
+  return (CAN_FD_DLC_LENGTHS as readonly number[]).indexOf(lengthBytes);
+}
+
+export function isValidCanLength(lengthBytes: number, fd: boolean): boolean {
+  if (!Number.isInteger(lengthBytes) || lengthBytes < 0) return false;
+  if (fd) {
+    return (CAN_FD_DLC_LENGTHS as readonly number[]).includes(lengthBytes);
+  }
+  return lengthBytes <= CAN_CLASSIC_MAX_LENGTH_BYTES;
+}

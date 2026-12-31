@@ -442,6 +442,77 @@ pub struct Pdu {
     pub mappings: Vec<SignalMapping>,
 }
 
+impl Pdu {
+    pub fn capacity_bits_u128(&self) -> Option<u128> {
+        match (self.length_kind, self.length_bytes, self.max_length_bytes) {
+            (LengthKind::Fixed, Some(n), None) | (LengthKind::Variable, None, Some(n)) if n > 0 => {
+                Some(u128::from(n) * 8)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn reserved_bits_u128(&self) -> u128 {
+        [&self.e2e, &self.secoc]
+            .into_iter()
+            .flatten()
+            .map(|r| u128::from(r.reserved_bits))
+            .sum()
+    }
+
+    pub fn usable_bits_u128(&self) -> Option<u128> {
+        self.capacity_bits_u128()
+            .map(|cap| cap.saturating_sub(self.reserved_bits_u128()))
+    }
+
+    /// Derive the effective bit width of a single mapping inside this PDU, deducting E2E/SecOC
+    /// reserved bits for bounded opaque Signals that omit `payload_bytes`.
+    pub fn effective_mapping_bits_u128(
+        &self,
+        element: Option<&DataElement>,
+        signal: Option<&Interface>,
+    ) -> Option<u128> {
+        if let Some(elem) = element {
+            return Some(u128::from(elem.length_bits));
+        }
+        if let Some(sig) = signal {
+            return sig
+                .payload_bytes
+                .map(|n| u128::from(n) * 8)
+                .or_else(|| self.usable_bits_u128());
+        }
+        None
+    }
+
+    /// Effective bit width of a mapping for matrix/UI presentation and bus export:
+    /// fixed-length opaque Signals without `payload_bytes` use the PDU's usable bits
+    /// (capacity minus E2E/SecOC reserved bits), while variable-length opaque Signals keep `None`.
+    pub fn effective_mapping_bits(
+        &self,
+        element: Option<&DataElement>,
+        signal: Option<&Interface>,
+    ) -> Option<u64> {
+        if let Some(elem) = element {
+            return Some(elem.length_bits);
+        }
+        if let Some(sig) = signal {
+            if let Some(bytes) = sig.payload_bytes {
+                return bytes.checked_mul(8);
+            }
+            if self.length_kind == LengthKind::Fixed {
+                return self
+                    .usable_bits_u128()
+                    .and_then(|bits| u64::try_from(bits).ok());
+            }
+        }
+        None
+    }
+}
+
+pub const CAN_CLASSIC_MAX_LENGTH_BYTES: u64 = 8;
+pub const CAN_FD_DLC_LENGTHS: [u64; 16] =
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IdFormat {
@@ -483,11 +554,37 @@ pub struct Frame {
     pub network: String,
     pub pdu: String,
     pub length_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     #[serde(flatten)]
     pub fields: FrameFields,
 }
 
 impl Frame {
+    pub fn is_valid_can_length(length_bytes: u64, fd: bool) -> bool {
+        if fd {
+            CAN_FD_DLC_LENGTHS.contains(&length_bytes)
+        } else {
+            length_bytes <= CAN_CLASSIC_MAX_LENGTH_BYTES
+        }
+    }
+
+    pub fn can_dlc_code(length_bytes: u64) -> Option<u8> {
+        CAN_FD_DLC_LENGTHS
+            .iter()
+            .position(|&b| b == length_bytes)
+            .map(|i| i as u8)
+    }
+
+    pub fn next_valid_can_fd_length(bytes: u64) -> u64 {
+        let min_bytes = bytes.max(1);
+        CAN_FD_DLC_LENGTHS
+            .iter()
+            .copied()
+            .find(|&dlc_len| dlc_len >= min_bytes)
+            .unwrap_or(bytes)
+    }
+
     pub(crate) fn min_lin_slot_ms(&self, speed_mbps: f64) -> f64 {
         self.lin_bits() * 1.4 / (speed_mbps * 1000.0)
     }
@@ -537,6 +634,8 @@ pub struct ScheduleTable {
     pub id: String,
     pub name: String,
     pub network: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     pub slots: Vec<ScheduleSlot>,
 }
 

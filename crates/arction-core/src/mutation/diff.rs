@@ -197,6 +197,12 @@ pub(super) fn apply_diff_ops(
     Ok(())
 }
 
+/// Fields whose explicit empty YAML sequence `[]` has distinct semantics from omitting the key
+/// (e.g. `Link.ethernet.allowed_vlans: []` denies all VLANs, while omitting it is unrestricted).
+fn preserves_empty_sequence(key: &str) -> bool {
+    key == "allowed_vlans"
+}
+
 fn is_empty_container(val: &Value) -> bool {
     match val {
         Value::Sequence(s) => s.is_empty(),
@@ -232,7 +238,10 @@ pub(super) fn collect_mapping_diff_ops(
         match old_map.get(k) {
             None => {
                 let cleaned = prune_empty_defaults(new_v.clone());
-                if !is_empty_container(&cleaned) || matches!(new_v, Value::Mapping(_)) {
+                let keep_empty = matches!(new_v, Value::Mapping(_))
+                    || (matches!(new_v, Value::Sequence(s) if s.is_empty())
+                        && preserves_empty_sequence(ks));
+                if !is_empty_container(&cleaned) || keep_empty {
                     let value_to_write = if is_empty_container(&cleaned) {
                         new_v.clone()
                     } else {
@@ -274,7 +283,12 @@ pub(super) fn collect_mapping_diff_ops(
                             continue;
                         }
                         if !os.is_empty() && ns.is_empty() {
-                            ops.push(DiffOp::TopLevel { path, value: None });
+                            let value = if preserves_empty_sequence(ks) {
+                                Some(Value::Sequence(Vec::new()))
+                            } else {
+                                None
+                            };
+                            ops.push(DiffOp::TopLevel { path, value });
                             continue;
                         }
                         if !os.is_empty() {
@@ -313,6 +327,7 @@ pub(super) fn plan_incremental_sequence_diff(
     let seq_field = seq_path.last().map(String::as_str).unwrap_or("");
     let fallback_value = prune_empty_defaults(Value::Sequence(new_seq.to_vec()));
 
+    let key_field = sequence_row_key_field(seq_field);
     // A rename or retarget edits a row in place. Insertions and deletions
     // instead follow the surviving IDs so sibling comments stay with them.
     let row_keys = |items: &[Value]| {
@@ -322,7 +337,7 @@ pub(super) fn plan_incremental_sequence_diff(
         {
             Some((0..items.len()).map(|i| i.to_string()).collect())
         } else {
-            extract_unique_mapping_ids(items)
+            extract_unique_mapping_keys(items, key_field)
         }
     };
     let keys = if matches!(seq_field, "mappings" | "slots")
@@ -379,10 +394,17 @@ pub(super) fn plan_incremental_sequence_diff(
                 let mut nested_ops = Vec::new();
                 collect_mapping_diff_ops(oim, nim, Vec::new(), &mut nested_ops);
                 for n_op in nested_ops {
-                    if let DiffOp::TopLevel { path, value } = n_op {
-                        item_field_edits.push((post_delete_idx, path, value));
-                    } else {
-                        return None;
+                    match n_op {
+                        DiffOp::TopLevel { path, value } => {
+                            item_field_edits.push((post_delete_idx, path, value));
+                        }
+                        DiffOp::NestedSeqIncremental {
+                            seq_path,
+                            fallback_value,
+                            ..
+                        } => {
+                            item_field_edits.push((post_delete_idx, seq_path, Some(fallback_value)));
+                        }
                     }
                 }
             }
@@ -498,7 +520,15 @@ fn match_mapping_rows(old: &[Value], new: &[Value]) -> Vec<Option<usize>> {
     matches
 }
 
-fn extract_unique_mapping_ids(seq: &[Value]) -> Option<Vec<String>> {
+fn sequence_row_key_field(seq_field: &str) -> &'static str {
+    match seq_field {
+        "consumers" | "readers" => "node",
+        "topics" | "fields" => "name",
+        _ => "id",
+    }
+}
+
+fn extract_unique_mapping_keys(seq: &[Value], key_field: &str) -> Option<Vec<String>> {
     if seq.is_empty() {
         return None;
     }
@@ -508,7 +538,7 @@ fn extract_unique_mapping_ids(seq: &[Value]) -> Option<Vec<String>> {
         let Value::Mapping(map) = item else {
             return None;
         };
-        let id = match map.get("id") {
+        let id = match map.get(key_field) {
             Some(Value::String(s)) => s.clone(),
             Some(Value::Number(n)) => n.to_string(),
             _ => return None,
@@ -565,10 +595,11 @@ pub(crate) fn prune_empty_defaults(val: Value) -> Value {
         Value::Mapping(map) => {
             let mut out = serde_yaml_ng::Mapping::new();
             for (k, v) in map {
+                let keep_empty_seq = k.as_str().is_some_and(preserves_empty_sequence);
                 let pruned = prune_empty_defaults(v);
                 let is_empty = match &pruned {
                     Value::Null => true,
-                    Value::Sequence(s) => s.is_empty(),
+                    Value::Sequence(s) => s.is_empty() && !keep_empty_seq,
                     Value::Mapping(m) => m.is_empty(),
                     _ => false,
                 };

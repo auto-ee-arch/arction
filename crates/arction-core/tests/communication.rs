@@ -1032,3 +1032,140 @@ fn point_to_point_lin_network_is_rejected_for_both_frames_and_schedule_tables() 
         report.problems
     );
 }
+
+#[test]
+fn frame_rejects_unrelated_or_downstream_bus_node_as_sender() {
+    // Add an unrelated third node `bystander` attached to `front` CAN bus.
+    let make_with_bystander = |comm: &str| {
+        let dir = routed(comm);
+        let nodes_path = dir.path().join("physical/nodes/controller.yaml");
+        fs::write(
+            &nodes_path,
+            fs::read_to_string(&nodes_path).unwrap()
+                + "  - {id: bystander, name: Bystander, kind: actuator, domain: motion}\n",
+        )
+        .unwrap();
+        let nets_path = dir.path().join("physical/networks/buses.yaml");
+        fs::write(
+            &nets_path,
+            fs::read_to_string(&nets_path).unwrap()
+                + "  - {id: tap-bystander, name: Bystander Tap, domain: motion, from_node: bystander, network: front}\n",
+        )
+        .unwrap();
+        dir
+    };
+
+    // Baseline: `ecu` (producer on `front`) and `gateway` (upstream gateway on `doors`) are valid.
+    let ok = check_project(make_with_bystander(BUS).path());
+    assert_eq!(ok.summary.errors, 0, "baseline problems: {:?}", ok.problems);
+
+    // 1. Unrelated bus node `bystander` as CAN transmitter -> invalid_frame_sender
+    let r_bystander = check_project(
+        make_with_bystander(&BUS.replace("transmitter: ecu", "transmitter: bystander")).path(),
+    );
+    assert!(
+        r_bystander.problems.iter().any(|p| {
+            p.code == "invalid_frame_sender" && p.entity_id.as_deref() == Some("motion-can")
+        }),
+        "unrelated bus node must be rejected as transmitter, got {:?}",
+        r_bystander.problems
+    );
+
+    // 2. Downstream receiver `gateway` as CAN transmitter on `front` -> invalid_frame_sender
+    let r_receiver = check_project(
+        make_with_bystander(&BUS.replace("transmitter: ecu", "transmitter: gateway")).path(),
+    );
+    assert!(
+        r_receiver.problems.iter().any(|p| {
+            p.code == "invalid_frame_sender" && p.entity_id.as_deref() == Some("motion-can")
+        }),
+        "downstream receiver on bus must be rejected as transmitter, got {:?}",
+        r_receiver.problems
+    );
+
+    // 3. Downstream consumer `door` as LIN publisher on `doors` -> invalid_frame_sender
+    let r_lin_consumer = check_project(
+        make_with_bystander(&BUS.replace("publisher: gateway", "publisher: door")).path(),
+    );
+    assert!(
+        r_lin_consumer.problems.iter().any(|p| {
+            p.code == "invalid_frame_sender" && p.entity_id.as_deref() == Some("motion-lin")
+        }),
+        "downstream consumer on LIN must be rejected as publisher, got {:?}",
+        r_lin_consumer.problems
+    );
+}
+
+#[test]
+fn frame_and_schedule_table_support_explicit_owner_override_in_schema_ownership_and_codeowners() {
+    let owned_bus = BUS
+        .replace(
+            "    transmitter: ecu\n",
+            "    transmitter: ecu\n    owner: team-override\n",
+        )
+        .replace(
+            "    publisher: gateway\n",
+            "    publisher: gateway\n    owner: team-override\n",
+        )
+        .replace(
+            "    network: doors\n    slots:\n",
+            "    network: doors\n    owner: team-override\n    slots:\n",
+        );
+    let dir = routed(&owned_bus);
+    let teams_path = dir.path().join("teams.yaml");
+    fs::write(
+        &teams_path,
+        concat!(
+            "teams:\n",
+            "  - {id: controls, name: Controls, github_team: \"@org/controls\"}\n",
+            "  - {id: team-override, name: Override Team, github_team: \"@org/override\"}\n",
+            "domains:\n",
+            "  - {id: motion, name: Motion, default_owner: controls}\n",
+        ),
+    )
+    .unwrap();
+
+    let report = check_project(dir.path());
+    assert_eq!(report.summary.errors, 0, "problems: {:?}", report.problems);
+    for id in ["motion-can", "motion-lin", "poll"] {
+        assert_eq!(
+            report.resolved_owners.get(id).map(String::as_str),
+            Some("team-override"),
+            "expected explicit owner override for {id}, got {:?}",
+            report.resolved_owners
+        );
+    }
+
+    let codeowners = arction_core::generate_codeowners(dir.path()).expect("codeowners");
+    assert!(
+        codeowners.content.contains("@org/override"),
+        "CODEOWNERS must include overridden owner team:\n{}",
+        codeowners.content
+    );
+
+    let comm_schema = arction_core::generate_schemas()
+        .into_iter()
+        .find(|s| s.filename == "communication.schema.json")
+        .expect("communication.schema.json")
+        .schema;
+    for def in ["CanFrame", "LinFrame", "ScheduleTable"] {
+        assert_eq!(
+            comm_schema["definitions"][def]["properties"]["owner"]["$ref"].as_str(),
+            Some("#/definitions/SlugId"),
+            "schema definition {def} must allow owner SlugId"
+        );
+    }
+
+    // Mutating owner via patch_entity works and can also remove owner back to inherited domain owner.
+    arction_core::patch_entity(
+        dir.path(),
+        "motion-can",
+        &[arction_core::FieldPatch::remove(["owner"])],
+    )
+    .expect("remove frame owner");
+    let after = check_project(dir.path());
+    assert_eq!(
+        after.resolved_owners.get("motion-can").map(String::as_str),
+        Some("controls")
+    );
+}

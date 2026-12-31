@@ -1001,13 +1001,14 @@ fn communication_schema() -> Value {
                     "can_id":{"type":"integer","minimum":0,"maximum":536870911},
                     "id_format":{"enum":["standard","extended"]},
                     "fd":{"type":"boolean"},"brs":{"type":"boolean"},
-                    "length_bytes":{"type":"integer","enum":[0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64]},
+                    "length_bytes":{"type":"integer","enum":crate::model::CAN_FD_DLC_LENGTHS},
                     "send_type":{"enum":["cyclic","event","mixed"]},
-                    "cycle_ms":{"type":"number","exclusiveMinimum":0}
+                    "cycle_ms":{"type":"number","exclusiveMinimum":0},
+                    "owner":{"$ref":"#/definitions/SlugId"}
                 },
                 "allOf":[
                     {"if":{"properties":{"id_format":{"const":"standard"}}},"then":{"properties":{"can_id":{"type":"integer","maximum":2047}}}},
-                    {"if":{"properties":{"fd":{"const":false}}},"then":{"properties":{"brs":{"const":false},"length_bytes":{"type":"integer","maximum":8}}}},
+                    {"if":{"properties":{"fd":{"const":false}}},"then":{"properties":{"brs":{"const":false},"length_bytes":{"type":"integer","maximum":crate::model::CAN_CLASSIC_MAX_LENGTH_BYTES}}}},
                     {"if":{"properties":{"send_type":{"enum":["cyclic","mixed"]}}},"then":{"properties":{"cycle_ms":true},"required":["cycle_ms"]}}
                 ]
             },
@@ -1019,7 +1020,8 @@ fn communication_schema() -> Value {
                     "network":{"$ref":"#/definitions/SlugId"},"pdu":{"$ref":"#/definitions/SlugId"},
                     "publisher":{"$ref":"#/definitions/SlugId"},
                     "frame_id":{"type":"integer","minimum":0,"maximum":63},
-                    "length_bytes":{"type":"integer","minimum":1,"maximum":8}
+                    "length_bytes":{"type":"integer","minimum":1,"maximum":8},
+                    "owner":{"$ref":"#/definitions/SlugId"}
                 }
             },
             "ScheduleTable":{
@@ -1027,6 +1029,7 @@ fn communication_schema() -> Value {
                 "properties":{
                     "id":{"$ref":"#/definitions/SlugId"},"name":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},
                     "network":{"$ref":"#/definitions/SlugId"},
+                    "owner":{"$ref":"#/definitions/SlugId"},
                     "slots":{"type":"array","minItems":1,"items":{
                         "type":"object","additionalProperties":false,"required":["frame","delay_ms"],
                         "properties":{"frame":{"$ref":"#/definitions/SlugId"},"delay_ms":{"type":"number","exclusiveMinimum":0}}
@@ -1145,7 +1148,7 @@ fn someip_sd_def() -> Value {
         "properties":{
             "multicast_ip":{"type":"string","minLength":1,"pattern":NON_EMPTY_TEXT_PATTERN},
             "port":{"type":"integer","minimum":1,"maximum":65535},
-            "ttl_s":{"type":"integer","minimum":0},
+            "ttl_s":{"type":"integer","minimum":0,"maximum":4294967295u64},
             "initial_delay_ms":{"type":"number","minimum":0.0},
             "cyclic_offer_ms":{"type":"number","exclusiveMinimum":0.0}
         }
@@ -1244,7 +1247,7 @@ fn dds_qos_def() -> Value {
             "reliability":{"type":"string","enum":crate::model::DdsReliability::VARIANTS},
             "durability":{"type":"string","enum":crate::model::DdsDurability::VARIANTS},
             "history":{"type":"string","enum":crate::model::DdsHistory::VARIANTS},
-            "depth":{"type":"integer","minimum":1},
+            "depth":{"type":"integer","minimum":1,"maximum":4294967295u64},
             "deadline_ms":{"type":"number","exclusiveMinimum":0.0},
             "latency_budget_ms":{"type":"number","minimum":0.0}
         }

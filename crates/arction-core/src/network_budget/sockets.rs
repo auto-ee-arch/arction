@@ -85,6 +85,7 @@ pub(crate) struct SocketTopologyContext<'a> {
     pub links: &'a BTreeMap<&'a str, &'a Link>,
     pub bindings: &'a PortNetworks<'a>,
     pub eth_links: &'a BTreeSet<&'a str>,
+    pub wires: Option<&'a BTreeMap<&'a str, super::WireVlans>>,
 }
 
 impl<'a> SocketPacking<'a> {
@@ -244,6 +245,7 @@ impl<'a> SocketPacking<'a> {
     pub fn plan_interface(
         &'a self,
         signal: &'a str,
+        iface_vlan: Option<u16>,
         route_vlan: Option<u16>,
         traversed_links: &BTreeSet<&'a str>,
         traversed_networks: &BTreeSet<&'a str>,
@@ -270,10 +272,11 @@ impl<'a> SocketPacking<'a> {
             for entry in entries {
                 let seg_links = socket_covered_eth_links(
                     entry.socket,
+                    iface_vlan,
+                    route_vlan,
                     traversed_networks,
                     &route_eth_links,
-                    topo.links,
-                    topo.bindings,
+                    topo,
                 );
                 if seg_links.is_empty() {
                     continue;
@@ -350,40 +353,57 @@ pub(crate) fn segment_vertices(link: &Link) -> Option<[SegVertex<'_>; 2]> {
 }
 
 /// Find all Ethernet links along `route_eth_links` covered by `sc` between its provider and
-/// consumers, excluding non-Ethernet links and links belonging to a different Ethernet Network
-/// when `sc.network` is specified.
+/// consumers, excluding non-Ethernet links, links belonging to a different Ethernet Network
+/// when `sc.network` is specified, and links that do not permit the connection's VLAN (or when
+/// `sc.vlan_id` conflicts with a declared `Interface.vlan_id` hard constraint).
 pub(crate) fn socket_covered_eth_links<'a>(
     sc: &SocketConnection,
+    iface_vlan: Option<u16>,
+    route_vlan: Option<u16>,
     traversed_networks: &BTreeSet<&str>,
     route_eth_links: &BTreeSet<&'a str>,
-    links: &BTreeMap<&'a str, &'a Link>,
-    bindings: &PortNetworks<'a>,
+    topo: &SocketTopologyContext<'a>,
 ) -> BTreeSet<&'a str> {
+    if let (Some(sc_vid), Some(if_vid)) = (sc.vlan_id, iface_vlan) {
+        if sc_vid != if_vid {
+            return BTreeSet::new();
+        }
+    }
     if let Some(net_id) = sc.network.as_deref() {
         if !traversed_networks.contains(net_id) {
             return BTreeSet::new();
         }
     }
-    let allowed_eth_links: BTreeSet<&'a str> = match sc.network.as_deref() {
-        Some(net_id) => route_eth_links
-            .iter()
-            .copied()
-            .filter(|link_id| {
-                links
+    let effective_vlan = sc.vlan_id.or(route_vlan);
+    let allowed_eth_links: BTreeSet<&'a str> = route_eth_links
+        .iter()
+        .copied()
+        .filter(|link_id| {
+            if let Some(net_id) = sc.network.as_deref() {
+                if topo
+                    .links
                     .get(link_id)
-                    .and_then(|link| bindings.effective(link))
-                    .is_none_or(|eff| eff == net_id)
-            })
-            .collect(),
-        None => route_eth_links.clone(),
-    };
+                    .and_then(|link| topo.bindings.effective(link))
+                    .is_some_and(|eff| eff != net_id)
+                {
+                    return false;
+                }
+            }
+            if let (Some(wires), Some(vid)) = (topo.wires, effective_vlan) {
+                if wires.get(link_id).is_some_and(|w| !w.permits(Some(vid))) {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
     let mut covered = BTreeSet::new();
     for consumer in &sc.consumers {
         if let Some(path_links) = segment_links_between(
             sc.provider.node.as_str(),
             consumer.node.as_str(),
             &allowed_eth_links,
-            links,
+            topo.links,
         ) {
             covered.extend(path_links);
         }

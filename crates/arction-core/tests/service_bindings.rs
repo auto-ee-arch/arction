@@ -921,3 +921,238 @@ links: []
         "expected net-eth in upstream traceability via inherited Interface.vlan_id: {sb_trace:#?}"
     );
 }
+
+#[test]
+fn editing_single_consumer_topic_or_field_preserves_sibling_comments_and_key_order() {
+    use arction_core::{patch_entity, FieldPatch};
+
+    let dir = service_project(
+        2,
+        r#"service_bindings:
+  - id: sb-body-dds
+    name: Body State DDS
+    interface: if-body-svc
+    protocol: dds
+    network: net-eth
+    vlan_id: 10
+    provider: {node: node-zcu-f, ip: 10.10.0.20, l4_port: 7400, l4_protocol: udp}
+    consumers:
+      # First DDS consumer
+      - node: node-ccu
+        ip: 10.10.0.10
+        l4_port: 7401
+        l4_protocol: udp
+      # Second DDS consumer comment must survive
+      - l4_protocol: udp
+        l4_port: dynamic
+        ip: 10.10.0.21
+        node: node-zcu-r # inline consumer comment
+    dds:
+      domain_id: 0
+      topics:
+        # First topic
+        - name: Vehicle/DoorState
+          type_name: DoorStateMsg
+          qos:
+            reliability: reliable
+            durability: transient_local
+        # Second topic comment must survive
+        - type_name: WindowStateMsg
+          name: Vehicle/WindowState # inline topic comment
+          qos:
+            durability: volatile
+            reliability: best_effort
+  - id: sb-display-someip
+    name: Display SOME/IP
+    interface: if-display-svc
+    protocol: someip
+    network: net-eth
+    vlan_id: 20
+    provider: {node: node-ccu, ip: 10.20.0.10, l4_port: 30510, l4_protocol: udp}
+    consumers:
+      - node: node-hmi
+        ip: 10.20.0.40
+        l4_port: dynamic
+        l4_protocol: udp
+    someip:
+      service_id: 0x1001
+      instance_id: 1
+      major_version: 1
+      minor_version: 0
+      transport: udp
+      fields:
+        # First field
+        - name: Brightness
+          getter_id: 0x0001
+        # Second field comment must survive
+        - setter_id: 0x0002
+          name: Contrast # inline field comment
+"#,
+    );
+
+    // 1. Patch first DDS consumer's l4_port -> second consumer comment & field order preserved.
+    patch_entity(
+        dir.path(),
+        "sb-body-dds",
+        &[FieldPatch::set(
+            ["consumers"],
+            serde_json::json!([
+                {"node": "node-ccu", "ip": "10.10.0.10", "l4_port": 7499, "l4_protocol": "udp"},
+                {"node": "node-zcu-r", "ip": "10.10.0.21", "l4_port": "dynamic", "l4_protocol": "udp"}
+            ]),
+        )
+        .unwrap()],
+    )
+    .expect("patch consumers");
+
+    let after_consumers = fs::read_to_string(dir.path().join("communication/services.yaml")).unwrap();
+    assert!(after_consumers.contains("l4_port: 7499"), "{after_consumers}");
+    assert!(
+        after_consumers.contains("# Second DDS consumer comment must survive\n      - l4_protocol: udp\n        l4_port: dynamic\n        ip: 10.10.0.21\n        node: node-zcu-r # inline consumer comment"),
+        "second consumer comment and key order must be preserved:\n{after_consumers}"
+    );
+
+    // 2. Patch first DDS topic's type_name -> second topic comment & field order preserved.
+    patch_entity(
+        dir.path(),
+        "sb-body-dds",
+        &[FieldPatch::set(
+            ["dds"],
+            serde_json::json!({
+                "domain_id": 0,
+                "topics": [
+                    {
+                        "name": "Vehicle/DoorState",
+                        "type_name": "DoorStateV2Msg",
+                        "qos": {"reliability": "reliable", "durability": "transient_local"}
+                    },
+                    {
+                        "name": "Vehicle/WindowState",
+                        "type_name": "WindowStateMsg",
+                        "qos": {"reliability": "best_effort", "durability": "volatile"}
+                    }
+                ]
+            }),
+        )
+        .unwrap()],
+    )
+    .expect("patch dds topics");
+
+    let after_topics = fs::read_to_string(dir.path().join("communication/services.yaml")).unwrap();
+    assert!(after_topics.contains("type_name: DoorStateV2Msg"), "{after_topics}");
+    assert!(
+        after_topics.contains("# Second topic comment must survive\n        - type_name: WindowStateMsg\n          name: Vehicle/WindowState # inline topic comment"),
+        "second topic comment and key order must be preserved:\n{after_topics}"
+    );
+
+    // 3. Patch first SOME/IP field's getter_id -> second field comment & field order preserved.
+    patch_entity(
+        dir.path(),
+        "sb-display-someip",
+        &[FieldPatch::set(
+            ["someip"],
+            serde_json::json!({
+                "service_id": 0x1001,
+                "instance_id": 1,
+                "major_version": 1,
+                "minor_version": 0,
+                "transport": "udp",
+                "fields": [
+                    {"name": "Brightness", "getter_id": 0x0010},
+                    {"name": "Contrast", "setter_id": 0x0002}
+                ]
+            }),
+        )
+        .unwrap()],
+    )
+    .expect("patch someip fields");
+
+    let after_fields = fs::read_to_string(dir.path().join("communication/services.yaml")).unwrap();
+    assert!(after_fields.contains("getter_id: 16"), "{after_fields}");
+    assert!(
+        after_fields.contains("# Second field comment must survive\n        - setter_id: 0x0002\n          name: Contrast # inline field comment"),
+        "second SOME/IP field comment and key order must be preserved:\n{after_fields}"
+    );
+}
+
+#[test]
+fn schema_enforces_u32_maximum_for_someip_ttl_s_and_dds_depth() {
+    let comm_schema = generate_schemas()
+        .into_iter()
+        .find(|s| s.filename == "communication.schema.json")
+        .expect("communication.schema.json")
+        .schema;
+
+    let ttl_max = comm_schema["definitions"]["SomeIpSdConfig"]["properties"]["ttl_s"]["maximum"]
+        .as_u64();
+    assert_eq!(
+        ttl_max,
+        Some(u32::MAX as u64),
+        "SomeIpSdConfig.ttl_s must declare maximum: 4294967295"
+    );
+
+    let depth_max =
+        comm_schema["definitions"]["DdsQos"]["properties"]["depth"]["maximum"].as_u64();
+    assert_eq!(
+        depth_max,
+        Some(u32::MAX as u64),
+        "DdsQos.depth must declare maximum: 4294967295"
+    );
+}
+
+#[test]
+fn service_binding_omitting_remote_consumer_fails_validation_and_stays_unpacked() {
+    // if-body-svc has producer fn-front-body (node-zcu-f) and remote consumers
+    // fn-hmi (node-ccu) + fn-rear-body (node-zcu-r).
+    // Omitting node-zcu-r from sb-body-dds consumers MUST emit a validation error AND mark
+    // if-body-svc as unpacked.
+    let dir = service_project(
+        2,
+        r#"service_bindings:
+  - id: sb-body-dds
+    name: Body State DDS
+    interface: if-body-svc
+    protocol: dds
+    network: net-eth
+    vlan_id: 10
+    provider: {node: node-zcu-f, ip: 10.10.0.20, l4_port: 7400, l4_protocol: udp}
+    consumers:
+      - {node: node-ccu, ip: 10.10.0.10, l4_port: dynamic, l4_protocol: udp}
+    dds:
+      domain_id: 0
+      topics:
+        - name: Vehicle/BodyState
+          type_name: BodyStateMsg
+          qos: {reliability: reliable, durability: transient_local}
+"#,
+    );
+
+    let report = check_project(dir.path());
+    assert!(
+        report.problems.iter().any(|p| {
+            p.code == "missing_service_consumer"
+                && p.entity_id.as_deref() == Some("sb-body-dds")
+                && p.message.contains("node-zcu-r")
+        }),
+        "expected missing_service_consumer error mentioning node-zcu-r, got: {:#?}",
+        report.problems
+    );
+    assert!(
+        report.problems.iter().any(|p| {
+            p.code == "unpacked_interface"
+                && p.entity_id.as_deref() == Some("if-body-svc")
+                && p.message.contains("node-zcu-r")
+        }),
+        "expected unpacked_interface for if-body-svc mentioning missing node-zcu-r, got: {:#?}",
+        report.problems
+    );
+
+    let bundle = build_pages_bundle(dir.path()).expect("bundle");
+    let unpacked = bundle.unpacked_interfaces.expect("v2 unpacked");
+    assert!(
+        unpacked
+            .iter()
+            .any(|u| u.interface_id == "if-body-svc"),
+        "if-body-svc must appear in unpacked_interfaces when consumer node-zcu-r is missing: {unpacked:#?}"
+    );
+}

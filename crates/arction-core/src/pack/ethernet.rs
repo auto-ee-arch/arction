@@ -86,9 +86,12 @@ impl Planner<'_> {
             links: &self.links_by_id,
             bindings: &self.port_networks,
             eth_links: &self.eth_links,
+            wires: None,
         };
         for pdu_id in iface_pdus {
-            let uncovered_eth = self.coverage.uncovered_eth_links(pdu_id, route, &topo);
+            let uncovered_eth = self
+                .coverage
+                .uncovered_eth_links(pdu_id, iface.vlan_id, route, &topo);
             if uncovered_eth.is_empty() {
                 continue;
             }

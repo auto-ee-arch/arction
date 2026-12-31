@@ -1526,5 +1526,3 @@ fn impact_analysis_classifies_someip_member_properties_frame_id_and_schedule_tab
         );
     }
 }
-
-

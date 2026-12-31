@@ -551,17 +551,17 @@ pub(super) fn validate_service_bindings(project: &LoadedProject, problems: &mut 
 
                 if let Some(p_node) = iface.producer_id().and_then(|p| fn_to_node.get(p).copied()) {
                     let mut saw_same = false;
-                    let mut saw_remote = false;
+                    let mut expected_remote_consumers: BTreeSet<&str> = BTreeSet::new();
                     for c_fn in &iface.consumers {
                         if let Some(&c_node) = fn_to_node.get(c_fn.as_str()) {
                             if c_node == p_node {
                                 saw_same = true;
                             } else {
-                                saw_remote = true;
+                                expected_remote_consumers.insert(c_node);
                             }
                         }
                     }
-                    if saw_same && !saw_remote {
+                    if saw_same && expected_remote_consumers.is_empty() {
                         fail(
                             "intra_node_service_binding",
                             format!(
@@ -569,6 +569,23 @@ pub(super) fn validate_service_bindings(project: &LoadedProject, problems: &mut 
                                 iface.id, p_node
                             ),
                         );
+                    } else if !expected_remote_consumers.is_empty() {
+                        let bound_consumers: BTreeSet<&str> =
+                            sb.consumers.iter().map(|c| c.node.as_str()).collect();
+                        let missing: Vec<&str> = expected_remote_consumers
+                            .into_iter()
+                            .filter(|n| !bound_consumers.contains(n))
+                            .collect();
+                        if !missing.is_empty() {
+                            fail(
+                                "missing_service_consumer",
+                                format!(
+                                    "missing consumer endpoint(s) for remote Interface '{}' consumer Node(s): {}",
+                                    iface.id,
+                                    missing.join(", ")
+                                ),
+                            );
+                        }
                     }
                 }
             }

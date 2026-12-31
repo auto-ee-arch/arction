@@ -743,7 +743,19 @@ pub fn patch_manifest_reprogramming_budget_observed(
                 .to_string(),
         });
     }
-    if let Some(eff) = config.efficiency {
+    let existing = project.manifest.budgets.reprogramming.as_ref();
+    let merged = crate::model::ReprogrammingBudgetConfig {
+        efficiency: config
+            .efficiency
+            .or_else(|| existing.and_then(|e| e.efficiency)),
+        warning_pct: config
+            .warning_pct
+            .or_else(|| existing.and_then(|e| e.warning_pct)),
+        error_pct: config
+            .error_pct
+            .or_else(|| existing.and_then(|e| e.error_pct)),
+    };
+    if let Some(eff) = merged.efficiency {
         if !crate::model::ReprogrammingBudgetConfig::is_valid_efficiency(eff) {
             return Err(MutationError::InvalidPatch {
                 message: format!(
@@ -752,7 +764,7 @@ pub fn patch_manifest_reprogramming_budget_observed(
             });
         }
     }
-    let (warn, err) = config.thresholds();
+    let (warn, err) = merged.thresholds();
     if crate::budget_common::BudgetThresholds::valid(warn, err).is_none() {
         return Err(MutationError::InvalidPatch {
             message: format!(
@@ -768,25 +780,38 @@ pub fn patch_manifest_reprogramming_budget_observed(
     })?;
 
     let mut current = original.clone();
-    for (field, value) in [
-        ("efficiency", config.efficiency),
-        ("warning_pct", config.warning_pct),
-        ("error_pct", config.error_pct),
+    for (field, new_value, existing_value) in [
+        (
+            "efficiency",
+            config.efficiency,
+            existing.and_then(|e| e.efficiency),
+        ),
+        (
+            "warning_pct",
+            config.warning_pct,
+            existing.and_then(|e| e.warning_pct),
+        ),
+        (
+            "error_pct",
+            config.error_pct,
+            existing.and_then(|e| e.error_pct),
+        ),
     ] {
+        let Some(v) = new_value else {
+            continue;
+        };
+        if existing_value == Some(v) {
+            continue;
+        }
         let path = vec![
             "budgets".to_string(),
             "reprogramming".to_string(),
             field.to_string(),
         ];
-        let yaml_val = match value {
-            Some(v) => Some(serde_yaml_ng::to_value(v).map_err(|e| {
-                MutationError::InvalidPatch {
-                    message: format!("failed to encode budgets.reprogramming.{field}: {e}"),
-                }
-            })?),
-            None => None,
-        };
-        current = apply_document_field_edit(&current, &path, yaml_val.as_ref()).map_err(|msg| {
+        let yaml_val = serde_yaml_ng::to_value(v).map_err(|e| MutationError::InvalidPatch {
+            message: format!("failed to encode budgets.reprogramming.{field}: {e}"),
+        })?;
+        current = apply_document_field_edit(&current, &path, Some(&yaml_val)).map_err(|msg| {
             MutationError::InvalidPatch {
                 message: format!("failed to patch budgets.reprogramming.{field}: {msg}"),
             }

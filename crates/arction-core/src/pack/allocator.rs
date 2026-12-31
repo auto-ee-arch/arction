@@ -61,6 +61,12 @@ impl IdAllocator {
                 }
             }
         }
+        for row in crate::diagnostics::evaluate_diagnostics(project).derived_can_rows {
+            used_can_ids
+                .entry(row.network_id)
+                .or_default()
+                .insert(i64::from(row.can_id));
+        }
 
         let mut used_someip_ids: BTreeSet<(u16, u16)> = BTreeSet::new();
         for sb in &project.service_bindings {

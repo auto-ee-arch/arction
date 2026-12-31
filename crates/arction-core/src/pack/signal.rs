@@ -6,15 +6,7 @@ fn round_ms(ms: f64) -> f64 {
 }
 
 fn valid_can_fd_length(bytes: u64) -> u64 {
-    if bytes <= 8 {
-        return bytes.max(1);
-    }
-    for dlc_len in [12, 16, 20, 24, 32, 48, 64] {
-        if bytes <= dlc_len {
-            return dlc_len;
-        }
-    }
-    bytes
+    Frame::next_valid_can_fd_length(bytes)
 }
 
 fn find_bus_entry_node<'a>(
@@ -282,7 +274,7 @@ impl Planner<'_> {
                     network: net.id.clone(),
                     pdu: pdu_id.to_owned(),
                     length_bytes: pdu_len,
-
+                    owner: None,
                     fields,
                 };
                 if matches!(frame.fields, FrameFields::Lin { .. }) {

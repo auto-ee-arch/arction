@@ -86,6 +86,7 @@ impl Planner<'_> {
                     id: sched_id.clone(),
                     name: format!("{net_name} Auto-Pack Schedule"),
                     network: net_id.clone(),
+                    owner: None,
                     slots,
                 };
                 self.draft.planned.push(PlannedPackEntity {

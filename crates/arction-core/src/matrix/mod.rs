@@ -672,6 +672,7 @@ fn derive_can_rows(ctx: &DerivationContext<'_>) -> Vec<CanMatrixRow> {
                 mapping,
                 elem,
                 sig,
+                pdu,
                 Some(frame.item.length_bytes),
             );
             can_rows.push(CanMatrixRow {
@@ -685,7 +686,7 @@ fn derive_can_rows(ctx: &DerivationContext<'_>) -> Vec<CanMatrixRow> {
                 .to_string(),
                 bus_type: if *fd { "CAN-FD" } else { "CAN" }.to_string(),
                 brs: *brs,
-                dlc: can_dlc(frame.item.length_bytes),
+                dlc: crate::model::Frame::can_dlc_code(frame.item.length_bytes),
                 length_bytes: frame.item.length_bytes,
                 send_type: match send_type {
                     SendType::Cyclic => "cyclic",
@@ -760,6 +761,7 @@ fn derive_lin_rows(
                 mapping,
                 elem,
                 sig,
+                pdu,
                 Some(frame.item.length_bytes),
             );
             lin_rows.push(LinMatrixRow {
@@ -793,7 +795,14 @@ fn derive_socket_rows(ctx: &DerivationContext<'_>) -> Vec<SocketMatrixRow> {
         .socket_connections
         .iter()
         .filter(|sc| {
-            socket_matches_network(&sc.item, ctx.active_net, &ctx.pdus, &ctx.elements, ctx.bundle)
+            socket_matches_network(
+                &sc.item,
+                ctx.active_net,
+                &ctx.networks,
+                &ctx.pdus,
+                &ctx.elements,
+                ctx.bundle,
+            )
         })
         .collect();
     sockets.sort_by(|a, b| {
@@ -861,6 +870,7 @@ fn derive_socket_rows(ctx: &DerivationContext<'_>) -> Vec<SocketMatrixRow> {
                     mapping,
                     elem,
                     sig,
+                    pdu,
                     pdu.and_then(|p| p.length_bytes),
                 );
                 let bandwidth_mbps = sig
@@ -1387,11 +1397,6 @@ pub(crate) fn format_id_name(id: &str, name: &str) -> String {
     }
 }
 
-fn can_dlc(bytes: u64) -> Option<u8> {
-    const TABLE: [u64; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64];
-    TABLE.iter().position(|&b| b == bytes).map(|i| i as u8)
-}
-
 fn byte_order_str(order: ByteOrder) -> &'static str {
     match order {
         ByteOrder::LittleEndian => "little_endian",
@@ -1403,10 +1408,12 @@ fn build_mapped_signal_fields(
     mapping: Option<&SignalMapping>,
     elem: Option<&DataElement>,
     sig: Option<&Interface>,
+    pdu: Option<&Pdu>,
     fallback_len_bytes: Option<u64>,
 ) -> MappedSignalFields {
     let length_bits = mapping.and_then(|_| {
-        elem.map(|e| e.length_bits)
+        pdu.and_then(|p| p.effective_mapping_bits(elem, sig))
+            .or_else(|| elem.map(|e| e.length_bits))
             .or_else(|| sig.and_then(|s| s.payload_bytes).map(|b| b * 8))
             .or_else(|| fallback_len_bytes.map(|b| b * 8))
     });
@@ -1543,6 +1550,7 @@ fn format_signal_consumers(sig: Option<&Interface>, hosts: &BTreeMap<&str, &str>
 fn socket_matches_network(
     sc: &SocketConnection,
     active_net: Option<&str>,
+    networks: &BTreeMap<&str, &Network>,
     pdus: &BTreeMap<&str, &Pdu>,
     elements: &BTreeMap<&str, (&Interface, &DataElement)>,
     bundle: &PagesModelBundle,
@@ -1552,6 +1560,12 @@ fn socket_matches_network(
     };
     if let Some(declared) = sc.network.as_deref() {
         return declared == net_id;
+    }
+    if let Some(carriers) = bundle.socket_carrier_networks.get(&sc.id) {
+        return carriers.iter().any(|n| n == net_id);
+    }
+    if !networks.get(net_id).is_some_and(|n| n.is_ethernet()) {
+        return false;
     }
     for pdu_id in &sc.pdus {
         if let Some(pdu) = pdus.get(pdu_id.as_str()) {

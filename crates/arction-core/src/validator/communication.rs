@@ -1,5 +1,5 @@
 use super::{LoadedProject, Problem, ProblemSite, Severity};
-use crate::model::{FrameFields, IdFormat, InterfaceKind, LengthKind, SendType};
+use crate::model::{Frame, FrameFields, IdFormat, InterfaceKind, LengthKind, SendType};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn error(site: ProblemSite, id: &str, code: &str, message: impl Into<String>) -> Problem {
@@ -13,7 +13,11 @@ pub(super) fn error(site: ProblemSite, id: &str, code: &str, message: impl Into<
     }
 }
 
-pub(super) fn validate(project: &LoadedProject, problems: &mut Vec<Problem>) {
+pub(super) fn validate(
+    project: &LoadedProject,
+    budget: &crate::problems::NetworkBudgetReport,
+    problems: &mut Vec<Problem>,
+) {
     if !project.manifest.supports_v2_packing() {
         for s in &project.interfaces {
             if !s.item.data_elements.is_empty() {
@@ -27,7 +31,7 @@ pub(super) fn validate(project: &LoadedProject, problems: &mut Vec<Problem>) {
         }
         return;
     }
-    validate_frames(project, problems);
+    validate_frames(project, budget, problems);
     validate_schedules(project, problems);
     validate_socket_connections(project, problems);
     super::service_binding::validate_service_bindings(project, problems);
@@ -45,23 +49,14 @@ pub(super) fn validate(project: &LoadedProject, problems: &mut Vec<Problem>) {
                 format!("PDU '{}': {message}", pdu.id),
             )
         };
-        let capacity = match (pdu.length_kind, pdu.length_bytes, pdu.max_length_bytes) {
-            (LengthKind::Fixed, Some(n), None) | (LengthKind::Variable, None, Some(n)) if n > 0 => {
-                Some(u128::from(n) * 8)
-            }
-            _ => {
-                problems.push(problem(
-                    "invalid_pdu_length",
-                    "use only length_bytes for fixed or max_length_bytes for variable. Length must be positive.".into(),
-                ));
-                None
-            }
-        };
-        let reserved: u128 = [&pdu.e2e, &pdu.secoc]
-            .into_iter()
-            .flatten()
-            .map(|r| u128::from(r.reserved_bits))
-            .sum();
+        let capacity = pdu.capacity_bits_u128();
+        if capacity.is_none() {
+            problems.push(problem(
+                "invalid_pdu_length",
+                "use only length_bytes for fixed or max_length_bytes for variable. Length must be positive.".into(),
+            ));
+        }
+        let reserved = pdu.reserved_bits_u128();
         let usable = capacity.map(|cap| {
             if reserved > cap {
                 problems.push(problem(
@@ -83,21 +78,18 @@ pub(super) fn validate(project: &LoadedProject, problems: &mut Vec<Problem>) {
                 ));
                 continue;
             };
-            let (id, width) = if let Some(element) = target.element {
+            let id = if let Some(element) = target.element {
                 if !mapped.insert(element.id.as_str()) {
                     problems.push(problem(
                         "duplicate_element_mapping",
                         format!("DataElement '{}' is mapped more than once", element.id),
                     ));
                 }
-                (&element.id, Some(u128::from(element.length_bits)))
+                &element.id
             } else {
-                let signal = target.signal;
-                (
-                    &signal.id,
-                    signal.payload_bytes.map(|n| u128::from(n) * 8).or(usable),
-                )
+                &target.signal.id
             };
+            let width = pdu.effective_mapping_bits_u128(target.element, Some(target.signal));
             let Some(width) = width else {
                 continue;
             };
@@ -203,7 +195,86 @@ pub(super) fn validate(project: &LoadedProject, problems: &mut Vec<Problem>) {
     }
 }
 
-fn validate_frames(project: &LoadedProject, problems: &mut Vec<Problem>) {
+fn valid_bus_senders_for_route<'a>(
+    producer_node: &'a str,
+    bus_net_id: &'a str,
+    route: &crate::problems::ResolvedInterfaceRoute,
+    links_by_id: &BTreeMap<&'a str, &'a crate::model::Link>,
+    port_networks: &crate::model::PortNetworks<'a>,
+    attached: &BTreeSet<(&'a str, &'a str)>,
+) -> BTreeSet<&'a str> {
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum Vertex<'a> {
+        Node(&'a str),
+        Network(&'a str),
+    }
+
+    let mut adj: BTreeMap<Vertex<'a>, Vec<Vertex<'a>>> = BTreeMap::new();
+    let mut route_bus_nodes: BTreeSet<&'a str> = BTreeSet::new();
+
+    for link_id in &route.traversed_links {
+        let Some(&link) = links_by_id.get(link_id.as_str()) else {
+            continue;
+        };
+        let eff_net = port_networks.effective(link);
+        if eff_net == Some(bus_net_id) {
+            route_bus_nodes.insert(link.from_node.as_str());
+            if let Some(to) = link.to_node.as_deref() {
+                route_bus_nodes.insert(to);
+            }
+            continue;
+        }
+        let u = Vertex::Node(link.from_node.as_str());
+        let v = match (link.to_node.as_deref(), eff_net) {
+            (Some(to), _) => Vertex::Node(to),
+            (None, Some(net)) => Vertex::Network(net),
+            (None, None) => continue,
+        };
+        if u != v {
+            adj.entry(u).or_default().push(v);
+            adj.entry(v).or_default().push(u);
+        }
+    }
+
+    let mut visited_vertices: BTreeSet<Vertex<'a>> = BTreeSet::new();
+    let mut visited_nodes: BTreeSet<&'a str> = BTreeSet::new();
+    let mut queue = std::collections::VecDeque::new();
+    let start = Vertex::Node(producer_node);
+    visited_vertices.insert(start);
+    visited_nodes.insert(producer_node);
+    queue.push_back(start);
+
+    while let Some(curr) = queue.pop_front() {
+        if let Some(neighbors) = adj.get(&curr) {
+            for &next in neighbors {
+                if visited_vertices.insert(next) {
+                    if let Vertex::Node(n) = next {
+                        visited_nodes.insert(n);
+                    }
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+
+    if !route_bus_nodes.is_empty() {
+        visited_nodes
+            .into_iter()
+            .filter(|n| route_bus_nodes.contains(n))
+            .collect()
+    } else {
+        visited_nodes
+            .into_iter()
+            .filter(|n| attached.contains(&(bus_net_id, *n)))
+            .collect()
+    }
+}
+
+fn validate_frames(
+    project: &LoadedProject,
+    budget: &crate::problems::NetworkBudgetReport,
+    problems: &mut Vec<Problem>,
+) {
     let networks: BTreeMap<_, _> = project
         .networks
         .iter()
@@ -211,6 +282,17 @@ fn validate_frames(project: &LoadedProject, problems: &mut Vec<Problem>) {
         .collect();
     let pdus: BTreeMap<_, _> = project.pdus.iter().map(|p| (&p.item.id, &p.item)).collect();
     let nodes: BTreeSet<_> = project.nodes.iter().map(|n| &n.item.id).collect();
+    let fn_to_node: BTreeMap<&str, &str> = project
+        .function_allocations
+        .iter()
+        .map(|a| (a.item.function.as_str(), a.item.node.as_str()))
+        .collect();
+    let links_by_id: BTreeMap<&str, &crate::model::Link> = project
+        .links
+        .iter()
+        .map(|l| (l.item.id.as_str(), &l.item))
+        .collect();
+    let signals = project.signal_index();
     let port_networks = project.port_networks();
     let mut attached = BTreeSet::new();
     for link in &project.links {
@@ -264,9 +346,7 @@ fn validate_frames(project: &LoadedProject, problems: &mut Vec<Problem>) {
                 if !(0..=max).contains(can_id) {
                     fail("invalid_can_id", format!("CAN ID must be in 0..={max}"));
                 }
-                if f.length_bytes > 8
-                    && !(*fd && matches!(f.length_bytes, 12 | 16 | 20 | 24 | 32 | 48 | 64))
-                {
+                if !Frame::is_valid_can_length(f.length_bytes, *fd) {
                     fail(
                         "invalid_can_dlc",
                         format!("{} bytes is not a valid DLC length", f.length_bytes),
@@ -331,6 +411,47 @@ fn validate_frames(project: &LoadedProject, problems: &mut Vec<Problem>) {
                     f.network
                 ),
             );
+        } else if nodes.contains(sender) {
+            if let Some(pdu) = pdus.get(&f.pdu) {
+                let mut checked_ifaces = BTreeSet::new();
+                for signal in signals.pdu_interfaces(pdu) {
+                    if !checked_ifaces.insert(signal.id.as_str()) {
+                        continue;
+                    }
+                    let Some(prod_node) = signal
+                        .producer_id()
+                        .and_then(|p| fn_to_node.get(p).copied())
+                    else {
+                        continue;
+                    };
+                    let Some(route) = budget.routes.get(&signal.id) else {
+                        continue;
+                    };
+                    if route.kind == crate::problems::RouteKind::Unrouted
+                        || !route.traversed_networks.iter().any(|n| n == &f.network)
+                    {
+                        continue;
+                    }
+                    let valid_senders = valid_bus_senders_for_route(
+                        prod_node,
+                        f.network.as_str(),
+                        route,
+                        &links_by_id,
+                        &port_networks,
+                        &attached,
+                    );
+                    if !valid_senders.is_empty() && !valid_senders.contains(sender.as_str()) {
+                        let expected = valid_senders.into_iter().collect::<Vec<_>>().join(", ");
+                        fail(
+                            "invalid_frame_sender",
+                            format!(
+                                "sending Node '{sender}' is not the producer or upstream gateway for Interface '{}' on Network '{}' (expected {expected})",
+                                signal.id, f.network
+                            ),
+                        );
+                    }
+                }
+            }
         }
         if let Some(first) = ids.insert((&f.network, id), &f.id) {
             fail(
@@ -597,4 +718,3 @@ pub(super) fn validate_ethernet_carrier_attrs(
         }
     }
 }
-

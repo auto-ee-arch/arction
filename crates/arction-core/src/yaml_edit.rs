@@ -1396,7 +1396,10 @@ pub(crate) fn delete_section_item(
             ));
         }
         items.remove(item_index);
-        return rewrite_flow_section(src, &lines, &section, &items);
+        if items.is_empty() {
+            return rewrite_flow_section(src, &lines, &section, &items);
+        }
+        return patch_flow_section(src, &lines, &section, items);
     }
 
     let span = section

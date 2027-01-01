@@ -2460,3 +2460,15 @@ fn patch_flow_entity_keeps_inline_comments_and_siblings() {
     let after = fs::read_to_string(root.join(file)).unwrap();
     assert_eq!(after, before.replace("Alpha", "New"));
 }
+
+#[test]
+fn delete_flow_entity_keeps_other_entities_comments() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_file(root, "arction.yaml", "schema_version: 2\n");
+    let file = "logical/functions.yaml";
+    write_file(root, file, "functions: [\n  {id: fn-a, name: Alpha}, # keep\n  {id: fn-b, name: Beta}\n]\n");
+    delete_entity(root, "fn-b").unwrap();
+    let after = fs::read_to_string(root.join(file)).unwrap();
+    assert!(after.contains("{id: fn-a, name: Alpha}, # keep"), "{after}");
+}

@@ -678,3 +678,48 @@ it("keeps a dirty layout open for explicit discard when its PDU disappears on re
   fireEvent.click(modal.getByRole("button", { name: "Discard Changes" }));
   expect(screen.queryByRole("dialog", { name: "Bit Layout" })).toBeNull();
 });
+
+it("refreshes clean inspector fields and requires explicit overwrite for conflicts", async () => {
+  const snapshot: DesktopProjectSnapshot = {
+    project_path: "/workspace/car", bundle: createDesktopFixtureBundle(), loaded_at_ms: 1,
+    git_status: { is_git_repo: false, branch: null, modified_files: 0, repo_root: null },
+  };
+  const { backend, emitReload } = createFakeBackend({ snapshot, initialPath: snapshot.project_path });
+  render(<App backend={backend} />);
+  fireEvent.click(within(await screen.findByTestId("search-results")).getByText("node-ccu"));
+  const form = within(screen.getByTestId("entity-authoring-form"));
+  const reload = async (name: string) => {
+    const bundle = structuredClone(snapshot.bundle);
+    bundle.model.nodes.find(n => n.id === "node-ccu")!.name = name;
+    await act(async () => emitReload({ kind: "reloaded", changed_paths: ["physical/nodes/compute.yaml"],
+      snapshot: { ...snapshot, bundle } }));
+  };
+  await reload("New CCU");
+  expect((form.getByLabelText("Name") as HTMLInputElement).value).toBe("New CCU");
+  expect(form.queryByTestId("authoring-disk-changed-notice")).toBeNull();
+  fireEvent.change(form.getByLabelText("Name"), { target: { value: "Local" } });
+  await reload("Another CCU");
+  expect((form.getByRole("button", { name: "Save Changes" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(form.getByRole("button", { name: "Overwrite Disk" })).toBeTruthy();
+});
+
+it("recovers a draft for copying or discard after an external ID change", async () => {
+  const snapshot: DesktopProjectSnapshot = {
+    project_path: "/workspace/car", bundle: createDesktopFixtureBundle(), loaded_at_ms: 1,
+    git_status: { is_git_repo: false, branch: null, modified_files: 0, repo_root: null },
+  };
+  const { backend, emitReload } = createFakeBackend({ snapshot, initialPath: snapshot.project_path });
+  render(<App backend={backend} />);
+  fireEvent.click(within(await screen.findByTestId("search-results")).getByText("node-ccu"));
+  fireEvent.change(within(screen.getByTestId("entity-authoring-form")).getByLabelText("Name"),
+    { target: { value: "Local unsaved name" } });
+  const bundle = structuredClone(snapshot.bundle);
+  bundle.model.nodes.find(n => n.id === "node-ccu")!.id = "node-replacement";
+  await act(async () => emitReload({ kind: "reloaded", changed_paths: ["physical/nodes/compute.yaml"],
+    snapshot: { ...snapshot, bundle } }));
+  const recovery = screen.getByLabelText("Recovered draft for node-ccu") as HTMLTextAreaElement;
+  expect(recovery.value).toContain("Local unsaved name");
+  expect(recovery.readOnly).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Discard recovered draft" }));
+  expect(recovery.isConnected).toBe(false);
+});

@@ -1,3 +1,4 @@
+import { undo } from "@codemirror/commands";
 import {
   act,
   cleanup,
@@ -2799,4 +2800,27 @@ it("warns before deleting a Team owning a Frame and ScheduleTable", async () => 
   const confirmation = screen.getByTestId("delete-confirmation").textContent;
   expect(confirmation).toContain("frame-door");
   expect(confirmation).toContain("table-door");
+});
+
+it("isolates YAML undo history between files and disk revisions", async () => {
+  const model = createAuthoringFixtureBundle();
+  let revision = 1;
+  const props = {
+    model, expanded: true, onToggleExpanded: vi.fn(),
+    onReadFile: async (path: string) => path + revision,
+    onSaveFile: async () => {},
+  };
+  const pane = (id: string) => <YamlSourcePane {...props} selectedEntityId={id} modelRevision={revision} />;
+  const { rerender, container } = render(pane("fn-perception"));
+  const doc = () => EditorView.findFromDOM(container.querySelector(".cm-content")!)!;
+  await waitFor(() => expect(doc().state.doc.toString()).toContain("logical/"));
+  rerender(pane("node-ccu"));
+  await waitFor(() => expect(doc().state.doc.toString()).toContain("physical/"));
+  act(() => { undo(doc()); });
+  expect(doc().state.doc.toString()).toContain("physical/");
+  revision++;
+  rerender(pane("node-ccu"));
+  await waitFor(() => expect(doc().state.doc.toString()).toMatch(/yaml2$/));
+  act(() => { undo(doc()); });
+  expect(doc().state.doc.toString()).toMatch(/yaml2$/);
 });

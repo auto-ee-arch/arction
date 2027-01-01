@@ -655,3 +655,21 @@ describe("Desktop Diagnostics Authoring", () => {
     );
   });
 });
+
+it("preserves quoted UDS sessions when editing only a DoIP address", async () => {
+  const bundle = createV2DiagnosticsBundle();
+  const sessions = ['Factory, extended', 'Level "A"'];
+  bundle.model.nodes.find((node) => node.id === "node-ccu")!.diagnostics!.uds = { sessions };
+  const backend = makeBackend(bundle);
+  render(<App backend={backend} />);
+  fireEvent.click(within(await screen.findByTestId("search-results")).getByRole("button", {
+    name: /Central Compute Unit/i,
+  }));
+  fireEvent.change(await screen.findByLabelText(/DoIP Logical Address/i), {
+    target: { value: "0x0102" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  await waitFor(() => expect(backend.patchEntityFields).toHaveBeenCalledWith("node-ccu", [
+    expect.objectContaining({ value: expect.objectContaining({ uds: { sessions } }) }),
+  ]));
+});

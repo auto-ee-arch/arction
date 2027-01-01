@@ -57,6 +57,7 @@ import {
 import { PowerModeTable } from "./PowerModeTable";
 
 export interface EntityAuthoringFormProps {
+  onDraftChange?: (text: string | null) => void;
   model: PagesModelBundle;
   entityId: string;
   activePowerMode: string;
@@ -217,7 +218,7 @@ function buildPatches(
 }
 
 export function EntityAuthoringForm({
-  model, entityId, activePowerMode, busy = false, onPatchFields, onOpenLayout,
+  model, entityId, activePowerMode, onDraftChange, busy = false, onPatchFields, onOpenLayout,
   onUpdatePartition, onSetPartitions, onDeleteEntity, onJumpToYaml,
 }: EntityAuthoringFormProps) {
   const entity = useMemo(() => findEntity(model, entityId), [model, entityId]);
@@ -299,7 +300,6 @@ export function EntityAuthoringForm({
   const portsChanged = !portsEqual(ports, initial.ports);
   const partitionsChanged = !partitionsEqual(partitions, initial.partitions);
   const isDirty = portsChanged || partitionsChanged || fieldsDirty;
-  isDirtyRef.current = isDirty;
 
   useEffect(() => {
     if (!isDirty && diskChangedNotice) {
@@ -335,6 +335,12 @@ export function EntityAuthoringForm({
     // Preserve unsaved draft on external live reload; surface explicit reload/overwrite banner.
     setDiskChangedNotice(true);
   }, [initial, initialSignature, saveSyncSeq]);
+  // Compare against the previous disk revision before recording this render.
+  useEffect(() => { isDirtyRef.current = isDirty; }, [isDirty]);
+
+  useEffect(() => {
+    onDraftChange?.(isDirty ? JSON.stringify({ values, ports, partitions }, null, 2) : null);
+  }, [isDirty, values, ports, partitions, onDraftChange]);
 
   const deleteImpact = useMemo(
     () => (confirming && kind ? collectDeleteImpact(model, entityId, kind) : null),
@@ -433,7 +439,7 @@ export function EntityAuthoringForm({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    await submitDraft();
+    if (!diskChangedNotice) await submitDraft();
   };
 
   async function persistModalChange(persist: () => Promise<void>) {
@@ -692,7 +698,7 @@ export function EntityAuthoringForm({
           <button
             type="submit"
             className="arction-desktop-btn arction-desktop-btn--sm"
-            disabled={busy || !isDirty || invalidDraft}
+            disabled={busy || diskChangedNotice || !isDirty || invalidDraft}
           >
             Save Changes
           </button>

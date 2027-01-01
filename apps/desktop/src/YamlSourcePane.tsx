@@ -241,6 +241,44 @@ export function YamlSourcePane({
     });
   }, []);
 
+  const createEditorState = useCallback((doc: string) => EditorState.create({
+    doc,
+    extensions: [
+      lineNumbers(),
+      highlightActiveLineGutter(),
+      highlightActiveLine(),
+      history(),
+      yaml(),
+      syntaxHighlighting(arctionYamlHighlightStyle),
+      arctionEditorTheme,
+      entitySpanHighlightField,
+      keymap.of([
+        {
+          key: "Mod-s",
+          run: () => {
+            void handleSaveRef.current();
+            return true;
+          },
+        },
+        ...defaultKeymap,
+        ...historyKeymap,
+      ]),
+      EditorView.updateListener.of((update) => {
+        if (!update.docChanged) return;
+        if (
+          update.transactions.every((tr) => tr.annotation(ProgrammaticSync))
+        ) {
+          return;
+        }
+        const nextText = update.state.doc.toString();
+        const dirty = nextText !== savedContentRef.current;
+        isDirtyRef.current = dirty;
+        setIsDirty(dirty);
+        setStatusMessage(null);
+      }),
+    ],
+  }), []);
+
   const loadFileIntoEditor = useCallback(
     async (relPath: string) => {
       const seq = ++loadSeqRef.current;
@@ -260,13 +298,7 @@ export function YamlSourcePane({
         setIsDirty(false);
         const view = editorViewRef.current;
         if (view) {
-          const currentDoc = view.state.doc.toString();
-          if (currentDoc !== content) {
-            view.dispatch({
-              changes: { from: 0, to: currentDoc.length, insert: content },
-              annotations: ProgrammaticSync.of(true),
-            });
-          }
+          view.setState(createEditorState(content));
           applyHighlightAndScroll(highlightRef.current);
         }
       } catch (err: unknown) {
@@ -278,7 +310,7 @@ export function YamlSourcePane({
         }
       }
     },
-    [onReadFile, applyHighlightAndScroll],
+    [onReadFile, applyHighlightAndScroll, createEditorState],
   );
 
   const handleSave = useCallback(async () => {
@@ -316,43 +348,7 @@ export function YamlSourcePane({
     }
 
     const view = new EditorView({
-      state: EditorState.create({
-        doc: draftRef.current ?? savedContentRef.current,
-        extensions: [
-          lineNumbers(),
-          highlightActiveLineGutter(),
-          highlightActiveLine(),
-          history(),
-          yaml(),
-          syntaxHighlighting(arctionYamlHighlightStyle),
-          arctionEditorTheme,
-          entitySpanHighlightField,
-          keymap.of([
-            {
-              key: "Mod-s",
-              run: () => {
-                void handleSaveRef.current();
-                return true;
-              },
-            },
-            ...defaultKeymap,
-            ...historyKeymap,
-          ]),
-          EditorView.updateListener.of((update) => {
-            if (!update.docChanged) return;
-            if (
-              update.transactions.every((tr) => tr.annotation(ProgrammaticSync))
-            ) {
-              return;
-            }
-            const nextText = update.state.doc.toString();
-            const dirty = nextText !== savedContentRef.current;
-            isDirtyRef.current = dirty;
-            setIsDirty(dirty);
-            setStatusMessage(null);
-          }),
-        ],
-      }),
+      state: createEditorState(draftRef.current ?? savedContentRef.current),
       parent: editorHostRef.current,
     });
 
@@ -362,7 +358,7 @@ export function YamlSourcePane({
       view.destroy();
       editorViewRef.current = null;
     };
-  }, [expanded]);
+  }, [expanded, createEditorState]);
 
   // A jump is an intent, never a cached copy of the pre-save source span.
   const selectedFile = selectedTarget?.file;
@@ -406,11 +402,8 @@ export function YamlSourcePane({
   const handleDiscard = () => {
     const view = editorViewRef.current;
     if (view) {
-      const currentDoc = view.state.doc.toString();
-      view.dispatch({
-        changes: { from: 0, to: currentDoc.length, insert: savedContentRef.current },
-        annotations: ProgrammaticSync.of(true),
-      });
+      view.setState(createEditorState(savedContentRef.current));
+      applyHighlightAndScroll(highlightRef.current);
     }
     isDirtyRef.current = false;
     setIsDirty(false);

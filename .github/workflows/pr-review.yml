@@ -517,14 +517,7 @@ jobs:
                 sections.push("", "### Reviewer Requests", "", requestedNote);
               }
 
-              let body = sections.join("\n") + "\n";
-              const maxChars = 60000;
-              if (body.length > maxChars) {
-                body =
-                  body.slice(0, maxChars) +
-                  "\n\n---\n_Output truncated to fit GitHub PR comment size limits. See the workflow run logs for the full report._\n";
-              }
-              return { marker, body };
+              return { marker, body: sections.join("\n") + "\n" };
             }
 
             async function upsertStickyComment({ prNumber, marker, body }) {
@@ -609,16 +602,41 @@ jobs:
               requestedNote,
             });
 
+            let summary = body;
+            if (Buffer.byteLength(body, "utf8") > 1024 * 1024) {
+              const path = require("node:path");
+              const dir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, "arction-review-"));
+              const report = path.join(dir, "review.md");
+              fs.writeFileSync(report, body);
+              core.setOutput("overflow_report", report);
+              core.setOutput("artifact_name", path.basename(dir));
+              summary = body.slice(0, 60000) +
+                `\n\n---\n_Download the full report artifact ${path.basename(dir)} from this workflow run._\n`;
+            }
             if (process.env.GITHUB_STEP_SUMMARY) {
-              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, body);
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
             }
 
             if (!pr?.number) {
-              core.info("No pull request context detected; wrote report to step summary only.");
+              core.info("No pull request context detected. Published the review in the workflow run.");
               return;
             }
 
-            await upsertStickyComment({ prNumber: pr.number, marker, body });
+            const runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            const comment = body.length <= 60000
+              ? body
+              : body.slice(0, 60000) +
+                `\n\n---\n_See the [workflow run summary](${runUrl}) for the full report._\n`;
+            await upsertStickyComment({ prNumber: pr.number, marker, body: comment });
+
+      - name: Store oversized architecture review
+        id: upload-review-report
+        if: steps.publish-comment.outputs.overflow_report != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.publish-comment.outputs.artifact_name }}
+          path: ${{ steps.publish-comment.outputs.overflow_report }}
+          if-no-files-found: error
 
       - name: Enforce check and CODEOWNERS status gate
         id: gate-status

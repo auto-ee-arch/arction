@@ -157,6 +157,7 @@ pub struct BundleModel {
 #[serde(rename_all = "snake_case")]
 pub enum TraceKind {
     DataElement,
+    ComputePartition,
     #[serde(untagged)]
     Entity(EntityKind),
 }
@@ -1263,6 +1264,12 @@ fn build_traceability_index(
     }
     for s in &project.nodes {
         tb.register(&s.item.id, EntityKind::Node);
+        for part in &s.item.partitions {
+            tb.kinds
+                .entry(part.id.clone())
+                .or_insert((TraceKind::ComputePartition, EntityLayer::Physical));
+            tb.add_directed(&s.item.id, &part.id);
+        }
     }
     for s in &project.networks {
         tb.register(&s.item.id, EntityKind::Network);
@@ -1431,10 +1438,15 @@ fn build_traceability_index(
         }
     }
 
-    // Compute hosting: Node -> LogicalFunction (and FunctionAllocation relations)
+    // Compute hosting: Node -> optional ComputePartition -> LogicalFunction
     for s in &project.function_allocations {
         let alloc = &s.item;
-        tb.add_directed(&alloc.node, &alloc.function);
+        if let Some(partition) = &alloc.partition {
+            tb.add_directed(partition, &alloc.function);
+            tb.add_related(&alloc.id, partition);
+        } else {
+            tb.add_directed(&alloc.node, &alloc.function);
+        }
         tb.add_related(&alloc.id, &alloc.node);
         tb.add_related(&alloc.id, &alloc.function);
     }

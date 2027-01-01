@@ -513,6 +513,7 @@ pub(crate) struct WireVlans {
     allowed: Option<BTreeSet<u16>>,
     mismatches: BTreeMap<u16, String>,
     empty_catalog: bool,
+    untagged_vlan: Option<u16>,
 }
 
 impl WireVlans {
@@ -742,6 +743,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         let from = from.and_then(endpoint);
         let to = to.and_then(endpoint);
         for (_, port) in [from, to].into_iter().flatten() {
+            wire.untagged_vlan = wire.untagged_vlan.or(port.pvid);
             if port.pvid.is_some() || !port.tagged_vlans.is_empty() {
                 wire.restrict(
                     port.pvid

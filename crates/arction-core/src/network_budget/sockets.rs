@@ -65,17 +65,19 @@ pub(super) enum SocketCharge<'a> {
 struct SocketPduCost<'a> {
     socket: &'a SocketConnection,
     unit_key: String,
-    has_explicit_vlan: bool,
+    explicit_vlan: Option<u16>,
     fixed: Option<(BandwidthDemand, BandwidthDemand)>,
 }
 
 impl SocketPduCost<'_> {
-    fn charge(&self, route_has_vlan: bool) -> SocketCharge<'_> {
+    fn charge(&self, route_vlan: Option<u16>, wire: Option<&super::WireVlans>) -> SocketCharge<'_> {
+        let vlan = self.explicit_vlan.or(route_vlan);
+        let carries_tag = vlan.is_some() && vlan != wire.and_then(|w| w.untagged_vlan);
         match self.fixed {
             None => SocketCharge::Stream(&self.unit_key),
             Some((untagged, tagged)) => SocketCharge::Fixed(
                 &self.unit_key,
-                if self.has_explicit_vlan || route_has_vlan {
+                if carries_tag {
                     tagged
                 } else {
                     untagged
@@ -170,21 +172,19 @@ impl<'a> SocketPacking<'a> {
             .collect();
 
         let mut pdu_rates: BTreeMap<&'a str, (f64, f64)> = BTreeMap::new();
-        let mut pdu_has_iface_vlan: BTreeMap<&'a str, bool> = BTreeMap::new();
+        let mut pdu_vlans = BTreeMap::new();
 
         for p in &project.pdus {
             let pdu = &p.item;
             let mut avg_hz = 0.0f64;
             let mut peak_hz = 0.0f64;
-            let mut has_vlan = false;
+            let mut vlan = None;
 
             for m in &pdu.mappings {
                 let Some(target) = signals.resolve(m) else {
                     continue;
                 };
-                if target.signal.vlan_id.is_some() {
-                    has_vlan = true;
-                }
+                vlan = vlan.or(target.signal.vlan_id);
                 if pdu.length_kind == LengthKind::Fixed {
                     let (sig_avg, sig_peak) = target.signal.pdu_rate_hz(pdu.length_bytes);
                     avg_hz = avg_hz.max(sig_avg);
@@ -192,7 +192,7 @@ impl<'a> SocketPacking<'a> {
                 }
             }
             pdu_rates.insert(pdu.id.as_str(), (avg_hz, peak_hz));
-            pdu_has_iface_vlan.insert(pdu.id.as_str(), has_vlan);
+            pdu_vlans.insert(pdu.id.as_str(), vlan);
         }
 
         let frag_severity =
@@ -204,11 +204,7 @@ impl<'a> SocketPacking<'a> {
                 let Some(&pdu) = pdus_by_id.get(pdu_id.as_str()) else {
                     continue;
                 };
-                let has_explicit_vlan = sc.vlan_id.is_some()
-                    || pdu_has_iface_vlan
-                        .get(pdu.id.as_str())
-                        .copied()
-                        .unwrap_or(false);
+                let explicit_vlan = sc.vlan_id.or(pdu_vlans[pdu.id.as_str()]);
 
                 let fixed = match pdu.length_kind {
                     LengthKind::Variable => None,
@@ -275,7 +271,7 @@ impl<'a> SocketPacking<'a> {
                     .push(SocketPduCost {
                         socket: sc,
                         unit_key: format!("{}:{}", sc.id, pdu.id),
-                        has_explicit_vlan,
+                        explicit_vlan,
                         fixed,
                     });
             }
@@ -343,16 +339,17 @@ impl<'a> SocketPacking<'a> {
                     }
                 }
                 for link_id in seg_links {
+                    let wire = topo.wires.and_then(|wires| wires.get(link_id));
                     plan.link_entries
                         .entry((link_id, pdu_id))
                         .or_default()
-                        .push(entry.charge(route_vlan.is_some()));
+                        .push(entry.charge(route_vlan, wire));
                 }
                 for net_id in seg_nets {
                     plan.network_entries
                         .entry((net_id, pdu_id))
                         .or_default()
-                        .push(entry.charge(route_vlan.is_some()));
+                        .push(entry.charge(route_vlan, None));
                 }
             }
         }

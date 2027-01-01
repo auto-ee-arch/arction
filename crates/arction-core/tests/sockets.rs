@@ -677,8 +677,8 @@ socket_connections:
 
     // Expected loads:
     // - pdu-cam (variable): avg 320.0, peak 450.0 Mbps (on link-cam-zcu, link-zcu-sw, link-ccu-sw, net-eth)
-    // - pdu-radar (fixed 100 B UDP, VLAN 10): (100 + 8 + 20 + 22) * 8 * 100 / 1e6 = 0.12 Mbps (on link-zcu-sw, link-ccu-sw, net-eth)
-    // - pdu-plan (fixed 1460 B TCP, VLAN 10): (1460 + 20 + 20 + 22 + 0.5 * 64) * 8 * 100 / 1e6 = 1.2432 Mbps (on link-zcu-sw, link-ccu-sw, net-eth)
+    // - pdu-radar (fixed 100 B UDP, VLAN 10): (100 + 8 + 20 + 22) * 8 * 100 / 1e6 = 0.12 Mbps on net-eth
+    // - pdu-plan (fixed 1460 B TCP, VLAN 10): (1460 + 20 + 20 + 22 + 0.5 * 64) * 8 * 100 / 1e6 = 1.2432 Mbps on net-eth
     let expected_backbone_avg = 320.0 + 0.12 + 1.2432;
     let expected_backbone_peak = 450.0 + 0.12 + 1.2432;
 
@@ -686,10 +686,13 @@ socket_connections:
     assert!((net.avg_mbps - expected_backbone_avg).abs() < 1e-6, "net avg: {}", net.avg_mbps);
     assert!((net.peak_mbps - expected_backbone_peak).abs() < 1e-6, "net peak: {}", net.peak_mbps);
 
+    // Both links carry VLAN 10 untagged. UDP uses 146 bytes and TCP uses 1550 including ACKs.
+    let untagged_avg = 320.0 + 0.1168 + 1.24;
+    let untagged_peak = 450.0 + 0.1168 + 1.24;
     for link_id in ["link-zcu-sw", "link-ccu-sw"] {
         let link = &report.budgets.network.links[link_id];
-        assert!((link.avg_mbps - expected_backbone_avg).abs() < 1e-6, "{link_id} avg: {}", link.avg_mbps);
-        assert!((link.peak_mbps - expected_backbone_peak).abs() < 1e-6, "{link_id} peak: {}", link.peak_mbps);
+        assert!((link.avg_mbps - untagged_avg).abs() < 1e-6, "{link_id} avg: {}", link.avg_mbps);
+        assert!((link.peak_mbps - untagged_peak).abs() < 1e-6, "{link_id} peak: {}", link.peak_mbps);
     }
 
     // link-cam-zcu carries ONLY the camera stream (no double counting!)
@@ -1021,7 +1024,7 @@ socket_connections:
 
     let report = check_project(root);
     assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
-    // Shared-network Ethernet links and network must charge UDP overhead (0.12 Mbps each = 0.24 Mbps total),
+    // The aggregate network budget includes tagged UDP overhead (0.12 Mbps each = 0.24 Mbps total),
     // NOT v1 estimate (0.08 Mbps each).
     let expected_eth = 0.12 + 0.12;
     let net = &report.budgets.network.networks["net-eth-shared"];
@@ -1030,11 +1033,12 @@ socket_connections:
         "expected net-eth-shared avg {expected_eth}, got {}",
         net.avg_mbps
     );
+    let expected_untagged = 0.1168 + 0.1168;
     for link_id in ["link-zcu-eth", "link-ccu-eth"] {
         let link = &report.budgets.network.links[link_id];
         assert!(
-            (link.avg_mbps - expected_eth).abs() < 1e-6,
-            "expected {link_id} avg {expected_eth}, got {}",
+            (link.avg_mbps - expected_untagged).abs() < 1e-6,
+            "expected {link_id} avg {expected_untagged}, got {}",
             link.avg_mbps
         );
     }
@@ -1233,7 +1237,7 @@ socket_connections:
 }
 
 #[test]
-fn inferred_port_vlan_charges_8021q_l2_overhead() {
+fn inferred_vlan_charges_8021q_only_on_tagged_hops() {
     let comm = format!(
         r#"{BASE_PDUS}
 socket_connections:
@@ -1249,6 +1253,11 @@ socket_connections:
 "#
     );
     let dir = eth_project(2, "rules:\n  unpacked_interface: off\n", DEFAULT_NETWORKS, &comm);
+    // The switch receives untagged traffic on p1 and tags VLAN 10 towards the CCU.
+    let nodes_path = dir.path().join("physical/nodes/nodes.yaml");
+    let nodes = fs::read_to_string(&nodes_path).unwrap()
+        .replace("pvid: 10, tagged_vlans: [20]", "tagged_vlans: [10, 20]");
+    fs::write(nodes_path, nodes).unwrap();
     // Remove explicit vlan_id from if-radar-obj so route.vlan_id is inferred solely from port pvid: 10.
     let logical_path = dir.path().join("logical/adas.yaml");
     let logical = fs::read_to_string(&logical_path).unwrap().replacen(
@@ -1261,6 +1270,10 @@ socket_connections:
     let report = check_project(dir.path());
     assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
     assert_eq!(report.budgets.network.routes["if-radar-obj"].vlan_id, Some(10));
+    let links = &report.budgets.network.links;
+    // At 100 Hz, 146 bytes untagged costs 0.1168 Mbps and 150 bytes tagged costs 0.12.
+    assert!((links["link-zcu-sw"].avg_mbps - (320.0 + 1.168 + 0.1168)).abs() < 1e-6);
+    assert!((links["link-ccu-sw"].avg_mbps - (320.0 + 1.168 + 0.12)).abs() < 1e-6);
     // Expected on net-eth:
     //   if-cam-video (unpacked): 320.0
     //   if-plan-cmd (unpacked): 1460 * 8 * 100 / 1e6 = 1.168

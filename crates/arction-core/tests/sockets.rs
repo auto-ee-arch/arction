@@ -1999,3 +1999,30 @@ socket_connections:
     assert!(report.problems.iter().any(|p| p.code == "undeclared_queue"
         && p.entity_id.as_deref() == Some("sock-radar")));
 }
+
+#[test]
+fn a_forwarding_switch_cannot_split_a_socket_segment() {
+    let comm = format!(
+        r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-radar
+    name: Radar
+    protocol: udp
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
+    consumers: [{{node: node-sw, ip: 10.10.0.40, l4_port: 5000}}]
+  - id: sock-next
+    name: Next hop
+    protocol: udp
+    pdus: [pdu-radar]
+    provider: {{node: node-sw, ip: 10.10.0.40, l4_port: dynamic}}
+    consumers: [{{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}}]
+"#
+    );
+    let dir = eth_project(2, "", DEFAULT_NETWORKS, &comm);
+    let report = check_project(dir.path());
+    assert!(report.problems.iter().any(|p| p.code == "unpacked_interface"
+        && p.entity_id.as_deref() == Some("if-radar-obj")));
+    assert!(report.problems.iter().any(|p| p.code == "invalid_socket_endpoint"
+        && p.entity_id.as_deref() == Some("sock-next")));
+}

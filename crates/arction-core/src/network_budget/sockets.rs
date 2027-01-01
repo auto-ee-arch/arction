@@ -154,6 +154,47 @@ impl SocketTopologyContext<'_> {
     }
 }
 
+/// A switch can terminate a carried signal only when it hosts one of its functions.
+pub(super) fn forwarding_endpoints(project: &LoadedProject) -> BTreeMap<&str, &str> {
+    let switches: BTreeSet<_> = project.nodes.iter()
+        .filter(|n| n.item.kind == crate::model::NodeKind::Switch)
+        .map(|n| n.item.id.as_str())
+        .collect();
+    let mut invalid = BTreeMap::new();
+    if switches.is_empty() || project.socket_connections.is_empty() {
+        return invalid;
+    }
+    let hosts: BTreeMap<_, _> = project.function_allocations.iter()
+        .map(|a| (a.item.function.as_str(), a.item.node.as_str()))
+        .collect();
+    let pdus: BTreeMap<_, _> = project.pdus.iter()
+        .map(|p| (p.item.id.as_str(), &p.item))
+        .collect();
+    let signals = project.signal_index();
+    for source in &project.socket_connections {
+        let sc = &source.item;
+        for ep in std::iter::once(&sc.provider).chain(&sc.consumers) {
+            let node = ep.node.as_str();
+            if !switches.contains(node) {
+                continue;
+            }
+            let terminates = sc.pdus.iter()
+                .filter_map(|id| pdus.get(id.as_str()))
+                .flat_map(|p| signals.pdu_interfaces(p))
+                .any(|iface| {
+                    iface.producer_id().into_iter()
+                        .chain(iface.consumers.iter().map(String::as_str))
+                        .any(|f| hosts.get(f) == Some(&node))
+                });
+            if !terminates {
+                invalid.insert(sc.id.as_str(), node);
+                break;
+            }
+        }
+    }
+    invalid
+}
+
 impl<'a> SocketPacking<'a> {
     pub fn new(
         project: &'a LoadedProject,
@@ -198,8 +239,23 @@ impl<'a> SocketPacking<'a> {
         let frag_severity =
             crate::validator::rule_severity(project, "udp_fragmentation", Severity::Warning);
 
+        let invalid = forwarding_endpoints(project);
         for sourced in &project.socket_connections {
             let sc = &sourced.item;
+            if let Some(node) = invalid.get(sc.id.as_str()) {
+                problems.push(Problem {
+                    code: "invalid_socket_endpoint".into(),
+                    severity: Severity::Error,
+                    entity_id: Some(sc.id.clone()),
+                    file: Some(sourced.file.clone()),
+                    line: sourced.span.map(|s| s.start_line),
+                    message: format!(
+                        "SocketConnection '{}' must span forwarding switch '{node}' without terminating there",
+                        sc.id
+                    ),
+                });
+                continue;
+            }
             for pdu_id in &sc.pdus {
                 let Some(&pdu) = pdus_by_id.get(pdu_id.as_str()) else {
                     continue;

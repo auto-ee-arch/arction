@@ -1142,27 +1142,23 @@ fn derive_socket_carrier_networks(
         return BTreeMap::new();
     }
     let signals = project.signal_index();
-    let eth_nets: BTreeSet<&str> = project
+    let eth_nets: BTreeMap<_, _> = project
         .networks
         .iter()
         .filter(|n| n.item.is_ethernet())
-        .map(|n| n.item.id.as_str())
+        .map(|n| (n.item.id.as_str(), ()))
         .collect();
     let links_by_id: BTreeMap<&str, &Link> = project
         .links
         .iter()
         .map(|l| (l.item.id.as_str(), &l.item))
         .collect();
-    let eth_links: BTreeSet<&str> = project
-        .links
-        .iter()
-        .filter(|l| {
-            let eff = port_networks.effective(&l.item);
-            eff.is_some_and(|n| eth_nets.contains(n))
-                || (eff.is_none() && l.item.to_node.is_some())
-        })
-        .map(|l| l.item.id.as_str())
-        .collect();
+    let eth_links = crate::network_budget::classify_ethernet_links(
+        project,
+        &eth_nets,
+        &links_by_id,
+        port_networks,
+    );
     let topo = crate::network_budget::SocketTopologyContext {
         links: &links_by_id,
         bindings: port_networks,
@@ -1217,7 +1213,7 @@ fn derive_socket_carrier_networks(
                 ) {
                     if let Some(link) = links_by_id.get(link_id) {
                         if let Some(net_id) = port_networks.effective(link) {
-                            if eth_nets.contains(net_id) {
+                            if eth_nets.contains_key(net_id) {
                                 carrier_nets.insert(net_id);
                             }
                         }

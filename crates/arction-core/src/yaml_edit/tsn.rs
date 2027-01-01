@@ -241,7 +241,7 @@ fn next_change<'a>(old: &mut Value, new: &'a Value) -> Option<FlowEdit<'a>> {
                 if prev == next {
                     continue;
                 }
-                if next.is_number() || next.is_string() {
+                if next.is_number() || next.is_string() || next.is_bool() || next.is_null() {
                     *prev = next.clone();
                     return Some(FlowEdit::Scalar(key.as_str()?.to_owned(), next));
                 }

@@ -2447,3 +2447,16 @@ fn link_allowed_vlans_empty_list_preserves_deny_all_semantics_distinct_from_omis
         Some(&vec![])
     );
 }
+
+#[test]
+fn patch_flow_entity_keeps_inline_comments_and_siblings() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_file(root, "arction.yaml", "schema_version: 2\n");
+    let file = "logical/functions.yaml";
+    let before = "functions: [\n  {id: fn-a, name: Alpha}, # target\n  {id: fn-b, name: Beta} # sibling\n]\n";
+    write_file(root, file, before);
+    patch_entity(root, "fn-a", &[FieldPatch::set(["name"], "New").unwrap()]).unwrap();
+    let after = fs::read_to_string(root.join(file)).unwrap();
+    assert_eq!(after, before.replace("Alpha", "New"));
+}

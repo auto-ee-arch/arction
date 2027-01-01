@@ -506,11 +506,17 @@ pub(crate) fn validate_routes(
         .map(|i| (i.item.id.as_str(), &i.item))
         .collect();
     let node_ids: BTreeSet<&str> = project.nodes.iter().map(|n| n.item.id.as_str()).collect();
-    let eth_net_ids: BTreeSet<&str> = project
+    let priorities: BTreeMap<_, _> = project
+        .socket_connections
+        .iter()
+        .map(|s| (s.item.id.as_str(), s.item.priority))
+        .chain(project.service_bindings.iter().map(|s| (s.item.id.as_str(), s.item.priority)))
+        .collect();
+    let eth_networks: BTreeMap<_, _> = project
         .networks
         .iter()
         .filter(|n| n.item.is_ethernet())
-        .map(|n| n.item.id.as_str())
+        .map(|n| (n.item.id.as_str(), &n.item))
         .collect();
 
     let mut route_nodes_by_iface: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
@@ -565,7 +571,7 @@ pub(crate) fn validate_routes(
                 .traversed_networks
                 .iter()
                 .map(String::as_str)
-                .filter(|n| eth_net_ids.contains(n))
+                .filter(|n| eth_networks.contains_key(n))
                 .collect();
             let eff_net = static_net
                 .or_else(|| {
@@ -588,6 +594,23 @@ pub(crate) fn validate_routes(
         }
 
         for &(eff_net, eff_vlan) in &resolved_scopes {
+            // Queue membership depends on the network and VLAN selected by routing.
+            if let (Some(net_id), Some(&Some(pcp))) = (eff_net, priorities.get(subject.entity_id)) {
+                if let Some(eth) = eth_networks.get(net_id).and_then(|n| n.ethernet.as_ref()) {
+                    if !eth.queues.is_empty()
+                        && !eth.queues.iter().any(|q| {
+                            q.id == pcp && q.vlan_id.is_none_or(|v| eff_vlan == Some(v))
+                        })
+                    {
+                        push_error(
+                            problems,
+                            subject,
+                            "undeclared_queue",
+                            format!("no matching queue for priority {pcp} on Ethernet Network '{net_id}'"),
+                        );
+                    }
+                }
+            }
             let eff_subnet = match resolve_vlan_subnet(project, eff_net, eff_vlan) {
                 VlanResolution::Resolved(_, cidr) => cidr,
                 _ => None,
@@ -718,7 +741,7 @@ pub(crate) fn validate_routes(
                     .filter(|link| {
                         let eff = port_networks.effective(link);
                         net.is_none_or(|n| eff.is_none_or(|e| e == n))
-                            && eff.is_none_or(|n| eth_net_ids.contains(n))
+                            && eff.is_none_or(|n| eth_networks.contains_key(n))
                     })
                     .collect();
                 if eth_links_on_route.is_empty() {

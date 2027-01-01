@@ -1240,6 +1240,7 @@ socket_connections:
   - id: sock-inferred-vlan
     name: Inferred VLAN UDP
     protocol: udp
+    priority: 6
     network: net-eth
     pdus: [pdu-radar]
     provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
@@ -1964,4 +1965,24 @@ socket_connections:
         .problems
         .iter()
         .any(|p| p.code == "unpacked_interface" && p.entity_id.as_deref() == Some("if-cam-video")));
+}
+
+#[test]
+fn inferred_network_checks_queue_priority() {
+    let comm = format!(
+        r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-radar
+    name: Radar
+    protocol: udp
+    priority: 7
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
+    consumers: [{{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}}]
+"#
+    );
+    let dir = eth_project(2, "", DEFAULT_NETWORKS, &comm);
+    let report = check_project(dir.path());
+    assert!(report.problems.iter().any(|p| p.code == "undeclared_queue"
+        && p.entity_id.as_deref() == Some("sock-radar")));
 }

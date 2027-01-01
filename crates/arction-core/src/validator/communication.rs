@@ -580,7 +580,6 @@ fn validate_socket_connections(project: &LoadedProject, problems: &mut Vec<Probl
         .iter()
         .map(|p| (p.item.id.as_str(), &p.item))
         .collect();
-    let signals = project.signal_index();
     let networks: BTreeMap<&str, &crate::model::Network> = project
         .networks
         .iter()
@@ -625,28 +624,10 @@ fn validate_socket_connections(project: &LoadedProject, problems: &mut Vec<Probl
             );
         }
 
-        let mut iface_vlans = BTreeSet::new();
-        for pdu_id in &sc.pdus {
-            if let Some(pdu) = pdus.get(pdu_id.as_str()) {
-                for signal in signals.pdu_interfaces(pdu) {
-                    if let Some(vid) = signal.vlan_id {
-                        iface_vlans.insert(vid);
-                    }
-                }
-            }
-        }
-        let effective_vlan = sc.vlan_id.or_else(|| {
-            if iface_vlans.len() == 1 {
-                iface_vlans.iter().next().copied()
-            } else {
-                None
-            }
-        });
         validate_ethernet_carrier_attrs(
             &networks,
             sc.network.as_deref(),
             sc.vlan_id,
-            effective_vlan,
             sc.priority,
             "invalid_socket_network",
             &mut fail,
@@ -675,7 +656,6 @@ pub(super) fn validate_ethernet_carrier_attrs(
     networks: &BTreeMap<&str, &crate::model::Network>,
     network_id: Option<&str>,
     explicit_vlan_id: Option<u16>,
-    effective_vlan_id: Option<u16>,
     priority: Option<u8>,
     non_ethernet_code: &str,
     fail: &mut impl FnMut(&str, String),
@@ -697,24 +677,7 @@ pub(super) fn validate_ethernet_carrier_attrs(
                 non_ethernet_code,
                 format!("Network '{net_id}' must be an Ethernet Network"),
             ),
-            Some(net) => {
-                if let Some(pcp) = priority {
-                    if let Some(eth) = &net.ethernet {
-                        if !eth.queues.is_empty()
-                            && !eth.queues.iter().any(|q| {
-                                q.id == pcp && q.vlan_id.is_none_or(|v| effective_vlan_id == Some(v))
-                            })
-                        {
-                            fail(
-                                "undeclared_queue",
-                                format!(
-                                    "no matching queue for priority {pcp} on Ethernet Network '{net_id}'"
-                                ),
-                            );
-                        }
-                    }
-                }
-            }
+            Some(_) => {}
         }
     }
 }

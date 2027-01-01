@@ -607,12 +607,10 @@ pub(super) fn validate_service_bindings(project: &LoadedProject, problems: &mut 
             );
         }
 
-        let effective_vlan = sb.vlan_id.or_else(|| target_iface.and_then(|i| i.vlan_id));
         validate_ethernet_carrier_attrs(
             &networks,
             sb.network.as_deref(),
             sb.vlan_id,
-            effective_vlan,
             sb.priority,
             "invalid_service_network",
             &mut fail,

@@ -9,10 +9,7 @@ pub(crate) use verify::check_no_forbidden_visual_keys_in_value;
 
 use crate::problems::Problem;
 use crate::loader::load_project;
-use crate::model::{
-    DiagnosticRoute, Domain, EntityKind, FunctionAllocation, Interface, InterfaceRoute, Link,
-    LogicalFunction, Network, Node, PowerChannel, PowerRail, SourceSpan, Team,
-};
+use crate::model::{EntityKind, SourceSpan};
 use crate::yaml_cst::extract_section_item_spans;
 use crate::yaml_edit::{
     append_section_item, apply_document_field_edit, apply_entity_field_edit, delete_section_item,
@@ -32,100 +29,39 @@ use verify::{
     PreservationExpectation,
 };
 
-#[derive(Debug, Clone)]
-pub enum EntityRecord {
-    Team(Team),
-    Domain(Domain),
-    LogicalFunction(LogicalFunction),
-    Interface(Interface),
-    Pdu(crate::model::Pdu),
-    Frame(crate::model::Frame),
-    ScheduleTable(crate::model::ScheduleTable),
-    SocketConnection(crate::model::SocketConnection),
-    ServiceBinding(crate::model::ServiceBinding),
-    Node(Node),
-    Network(Network),
-    Link(Link),
-    PowerRail(PowerRail),
-    PowerChannel(PowerChannel),
-    FunctionAllocation(FunctionAllocation),
-    InterfaceRoute(InterfaceRoute),
-    DiagnosticRoute(DiagnosticRoute),
+macro_rules! define_entity_records {
+    ($($kind:ident => $metadata:tt),+ $(,)?) => {
+        #[derive(Debug, Clone)]
+        pub enum EntityRecord {
+            $($kind(crate::model::$kind)),+
+        }
+
+        impl EntityRecord {
+            pub fn id(&self) -> &str {
+                match self { $(Self::$kind(value) => &value.id),+ }
+            }
+
+            pub fn kind(&self) -> EntityKind {
+                match self { $(Self::$kind(_) => EntityKind::$kind),+ }
+            }
+
+            fn to_raw_yaml_value(&self) -> Result<Value, MutationError> {
+                let raw = match self {
+                    $(Self::$kind(value) => serde_yaml_ng::to_value(value)),+
+                }
+                .map_err(|err| MutationError::InvalidPatch {
+                    message: format!("failed to serialize entity '{}': {err}", self.id()),
+                })?;
+                Ok(prune_null_values(raw))
+            }
+        }
+    };
 }
+crate::model::for_each_entity!(define_entity_records);
 
 impl EntityRecord {
-    pub fn id(&self) -> &str {
-        match self {
-            Self::Team(v) => &v.id,
-            Self::Domain(v) => &v.id,
-            Self::LogicalFunction(v) => &v.id,
-            Self::Interface(v) => &v.id,
-            Self::Pdu(v) => &v.id,
-            Self::Frame(v) => &v.id,
-            Self::ScheduleTable(v) => &v.id,
-            Self::SocketConnection(v) => &v.id,
-            Self::ServiceBinding(v) => &v.id,
-            Self::Node(v) => &v.id,
-            Self::Network(v) => &v.id,
-            Self::Link(v) => &v.id,
-            Self::PowerRail(v) => &v.id,
-            Self::PowerChannel(v) => &v.id,
-            Self::FunctionAllocation(v) => &v.id,
-            Self::InterfaceRoute(v) => &v.id,
-            Self::DiagnosticRoute(v) => &v.id,
-        }
-    }
-
-    pub fn kind(&self) -> EntityKind {
-        match self {
-            Self::Team(_) => EntityKind::Team,
-            Self::Domain(_) => EntityKind::Domain,
-            Self::LogicalFunction(_) => EntityKind::LogicalFunction,
-            Self::Interface(_) => EntityKind::Interface,
-            Self::Pdu(_) => EntityKind::Pdu,
-            Self::Frame(_) => EntityKind::Frame,
-            Self::ScheduleTable(_) => EntityKind::ScheduleTable,
-            Self::SocketConnection(_) => EntityKind::SocketConnection,
-            Self::ServiceBinding(_) => EntityKind::ServiceBinding,
-            Self::Node(_) => EntityKind::Node,
-            Self::Network(_) => EntityKind::Network,
-            Self::Link(_) => EntityKind::Link,
-            Self::PowerRail(_) => EntityKind::PowerRail,
-            Self::PowerChannel(_) => EntityKind::PowerChannel,
-            Self::FunctionAllocation(_) => EntityKind::FunctionAllocation,
-            Self::InterfaceRoute(_) => EntityKind::InterfaceRoute,
-            Self::DiagnosticRoute(_) => EntityKind::DiagnosticRoute,
-        }
-    }
-
     pub fn section_key(&self) -> &'static str {
         self.kind().section_key()
-    }
-
-    fn to_raw_yaml_value(&self) -> Result<Value, MutationError> {
-        let raw = match self {
-            Self::Team(v) => serde_yaml_ng::to_value(v),
-            Self::Domain(v) => serde_yaml_ng::to_value(v),
-            Self::LogicalFunction(v) => serde_yaml_ng::to_value(v),
-            Self::Interface(v) => serde_yaml_ng::to_value(v),
-            Self::Pdu(v) => serde_yaml_ng::to_value(v),
-            Self::Frame(v) => serde_yaml_ng::to_value(v),
-            Self::ScheduleTable(v) => serde_yaml_ng::to_value(v),
-            Self::SocketConnection(v) => serde_yaml_ng::to_value(v),
-            Self::ServiceBinding(v) => serde_yaml_ng::to_value(v),
-            Self::Node(v) => serde_yaml_ng::to_value(v),
-            Self::Network(v) => serde_yaml_ng::to_value(v),
-            Self::Link(v) => serde_yaml_ng::to_value(v),
-            Self::PowerRail(v) => serde_yaml_ng::to_value(v),
-            Self::PowerChannel(v) => serde_yaml_ng::to_value(v),
-            Self::FunctionAllocation(v) => serde_yaml_ng::to_value(v),
-            Self::InterfaceRoute(v) => serde_yaml_ng::to_value(v),
-            Self::DiagnosticRoute(v) => serde_yaml_ng::to_value(v),
-        }
-        .map_err(|err| MutationError::InvalidPatch {
-            message: format!("failed to serialize entity '{}': {err}", self.id()),
-        })?;
-        Ok(prune_null_values(raw))
     }
 
     pub(crate) fn to_clean_yaml_value(&self) -> Result<Value, MutationError> {

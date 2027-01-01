@@ -1690,111 +1690,59 @@ impl EntityLayer {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EntityKind {
-    Team,
-    Domain,
-    LogicalFunction,
-    Interface,
-    Pdu,
-    Frame,
-    ScheduleTable,
-    SocketConnection,
-    ServiceBinding,
-    Node,
-    Network,
-    Link,
-    PowerRail,
-    PowerChannel,
-    FunctionAllocation,
-    InterfaceRoute,
-    DiagnosticRoute,
+// Keep the public enumeration order, YAML sections and typed mutation records in sync.
+// Each section is also the field name on LoadedProject.
+macro_rules! for_each_entity {
+    ($callback:ident) => {
+        $callback! {
+            Team => (Governance, teams, "Team"),
+            Domain => (Governance, domains, "Domain"),
+            LogicalFunction => (Logical, functions, "LogicalFunction"),
+            Interface => (Logical, interfaces, "Interface"),
+            Pdu => (Communication, pdus, "PDU"),
+            Frame => (Communication, frames, "Frame"),
+            ScheduleTable => (Communication, schedule_tables, "ScheduleTable"),
+            SocketConnection => (Communication, socket_connections, "SocketConnection"),
+            ServiceBinding => (Communication, service_bindings, "ServiceBinding"),
+            Node => (Physical, nodes, "Node"),
+            Network => (Physical, networks, "Network"),
+            Link => (Physical, links, "Link"),
+            PowerRail => (Physical, power_rails, "PowerRail"),
+            PowerChannel => (Physical, power_channels, "PowerChannel"),
+            FunctionAllocation => (Allocation, function_allocations, "FunctionAllocation"),
+            InterfaceRoute => (Allocation, interface_routes, "InterfaceRoute"),
+            DiagnosticRoute => (Allocation, diagnostic_routes, "DiagnosticRoute"),
+        }
+    };
 }
+pub(crate) use for_each_entity;
 
-impl EntityKind {
-    pub const ALL: [Self; 17] = [
-        Self::Team,
-        Self::Domain,
-        Self::LogicalFunction,
-        Self::Interface,
-        Self::Pdu,
-        Self::Frame,
-        Self::ScheduleTable,
-        Self::SocketConnection,
-        Self::ServiceBinding,
-        Self::Node,
-        Self::Network,
-        Self::Link,
-        Self::PowerRail,
-        Self::PowerChannel,
-        Self::FunctionAllocation,
-        Self::InterfaceRoute,
-        Self::DiagnosticRoute,
-    ];
+macro_rules! define_entity_kinds {
+    ($($kind:ident => ($layer:ident, $section:ident, $label:literal)),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum EntityKind {
+            $($kind),+
+        }
 
-    pub fn layer(self) -> EntityLayer {
-        match self {
-            Self::Team | Self::Domain => EntityLayer::Governance,
-            Self::LogicalFunction | Self::Interface => EntityLayer::Logical,
-            Self::Pdu
-            | Self::Frame
-            | Self::ScheduleTable
-            | Self::SocketConnection
-            | Self::ServiceBinding => EntityLayer::Communication,
-            Self::Node | Self::Network | Self::Link | Self::PowerRail | Self::PowerChannel => {
-                EntityLayer::Physical
+        impl EntityKind {
+            pub const ALL: [Self; [$($label),+].len()] = [$(Self::$kind),+];
+
+            pub fn layer(self) -> EntityLayer {
+                match self { $(Self::$kind => EntityLayer::$layer),+ }
             }
-            Self::FunctionAllocation | Self::InterfaceRoute | Self::DiagnosticRoute => {
-                EntityLayer::Allocation
+
+            pub fn display_name(self) -> &'static str {
+                match self { $(Self::$kind => $label),+ }
+            }
+
+            pub fn section_key(self) -> &'static str {
+                match self { $(Self::$kind => stringify!($section)),+ }
             }
         }
-    }
-
-    pub fn display_name(self) -> &'static str {
-        match self {
-            Self::Team => "Team",
-            Self::Domain => "Domain",
-            Self::LogicalFunction => "LogicalFunction",
-            Self::Interface => "Interface",
-            Self::Pdu => "PDU",
-            Self::Frame => "Frame",
-            Self::ScheduleTable => "ScheduleTable",
-            Self::SocketConnection => "SocketConnection",
-            Self::ServiceBinding => "ServiceBinding",
-            Self::Node => "Node",
-            Self::Network => "Network",
-            Self::Link => "Link",
-            Self::PowerRail => "PowerRail",
-            Self::PowerChannel => "PowerChannel",
-            Self::FunctionAllocation => "FunctionAllocation",
-            Self::InterfaceRoute => "InterfaceRoute",
-            Self::DiagnosticRoute => "DiagnosticRoute",
-        }
-    }
-
-    pub fn section_key(self) -> &'static str {
-        match self {
-            Self::Team => "teams",
-            Self::Domain => "domains",
-            Self::LogicalFunction => "functions",
-            Self::Interface => "interfaces",
-            Self::Pdu => "pdus",
-            Self::Frame => "frames",
-            Self::ScheduleTable => "schedule_tables",
-            Self::SocketConnection => "socket_connections",
-            Self::ServiceBinding => "service_bindings",
-            Self::Node => "nodes",
-            Self::Network => "networks",
-            Self::Link => "links",
-            Self::PowerRail => "power_rails",
-            Self::PowerChannel => "power_channels",
-            Self::FunctionAllocation => "function_allocations",
-            Self::InterfaceRoute => "interface_routes",
-            Self::DiagnosticRoute => "diagnostic_routes",
-        }
-    }
+    };
 }
+for_each_entity!(define_entity_kinds);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub struct SourceSpan {

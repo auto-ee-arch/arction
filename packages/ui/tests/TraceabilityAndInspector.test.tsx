@@ -363,19 +363,19 @@ it("separates direct (1-hop) from transitive traceability entries in Entity Insp
   await screen.findByTestId("rf-node-net-canfd-front");
 
   // Select fn-perception:
-  // Direct upstream: node-ccu, part-adas-soc | Transitive upstream: ch-ccu, rail-12v
+  // Direct upstream: part-adas-soc | Transitive upstream: node-ccu, ch-ccu, rail-12v
   // Direct downstream: if-objects | Transitive downstream: fn-planning
   fireEvent.click(within(screen.getByTestId("search-results")).getByText("fn-perception"));
 
   const inspector = screen.getByTestId("entity-inspector");
   const upDirect = within(inspector).getByTestId("inspector-upstream-direct");
   const upTransitive = within(inspector).getByTestId("inspector-upstream-transitive");
-  expect(within(upDirect).getByRole("button", { name: /node-ccu/i })).toBeTruthy();
+  expect(within(upTransitive).getByRole("button", { name: /node-ccu/i })).toBeTruthy();
   expect(within(upDirect).getByRole("button", { name: /part-adas-soc/i })).toBeTruthy();
   expect(within(upDirect).queryByRole("button", { name: /rail-12v/i })).toBeNull();
   expect(within(upDirect).queryByRole("button", { name: /ch-ccu/i })).toBeNull();
   expect(upTransitive.hasAttribute("open")).toBe(false);
-  expect(within(upTransitive).getByText(/Transitive \(2\)/i)).toBeTruthy();
+  expect(within(upTransitive).getByText(/Transitive \(3\)/i)).toBeTruthy();
   expect(within(upTransitive).getByRole("button", { name: /rail-12v/i })).toBeTruthy();
   expect(within(upTransitive).getByRole("button", { name: /ch-ccu/i })).toBeTruthy();
 
@@ -435,4 +435,12 @@ it("displays ServiceBinding name on traceability chips in Entity Inspector", asy
   const inspector = screen.getByTestId("entity-inspector");
   const downDirect = within(inspector).getByTestId("inspector-downstream-direct");
   expect(within(downDirect).getByText("Display Composition SOME/IP")).toBeTruthy();
+});
+
+it("replaces legacy node shortcuts with the direct partition dependency", () => {
+  const bundle = createTraceableBundle();
+  const fn = computeTraceabilityChain(bundle, "fn-perception")!;
+  expect(fn.directUpstream).toEqual(["part-adas-soc"]);
+  expect(fn.upstream.has("node-ccu")).toBe(true);
+  expect(computeTraceabilityChain(bundle, "node-ccu")!.directDownstream).toEqual(["part-adas-soc"]);
 });

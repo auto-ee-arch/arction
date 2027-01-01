@@ -1,5 +1,5 @@
 import { formatCalculated } from "../format";
-import type { DdsQos, ServiceEndpoint } from "../types";
+import type { DdsQos, ServiceEndpoint, SomeIpSdConfig } from "../types";
 
 export function formatHexId(id: number): string {
   return "0x" + id.toString(16).toUpperCase().padStart(4, "0");
@@ -29,4 +29,9 @@ export function formatMemberBandwidth(
 
 export function formatServiceEndpointText(ep: ServiceEndpoint): string {
   return `${ep.node} · ${ep.ip}:${ep.l4_port} (${ep.l4_protocol.toUpperCase()})${ep.major_version != null ? ` · v${ep.major_version}` : ""}`;
+}
+
+export function formatSdEndpoint({ multicast_ip: ip, port }: SomeIpSdConfig): string {
+  if (port == null) return ip ?? "";
+  return ip ? `${ip}:${port}` : `port ${port}`;
 }

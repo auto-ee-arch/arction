@@ -47,10 +47,11 @@ const POWER_MODE_BUDGET_PROBLEM_CODES = new Set([
 export function getProblemStatus(
   bundle: PagesModelBundle,
   entityId: string,
+  excludedCodes?: ReadonlySet<string>,
 ): CheckStatus {
   let status: CheckStatus = "ok";
   for (const problem of bundle.problems) {
-    if (problem.entity_id === entityId) {
+    if (problem.entity_id === entityId && !excludedCodes?.has(problem.code)) {
       status = worstStatus(status, problem.severity === "error" ? "error" : "warning");
     }
   }
@@ -156,6 +157,7 @@ function buildAdjacencyMaps(
   // Augment with ComputePartition hierarchy: Node -> ComputePartition -> LogicalFunction
   for (const node of bundle.model.nodes) {
     for (const part of node.partitions) {
+      if (bundle.traceability[part.id]) continue;
       addSetEdge(upstream, part.id, node.id);
       addSetEdge(downstream, node.id, part.id);
       addSetEdge(related, part.id, node.id);
@@ -164,7 +166,9 @@ function buildAdjacencyMaps(
   }
 
   for (const alloc of bundle.model.function_allocations) {
-    if (alloc.partition) {
+    if (alloc.partition && !bundle.traceability[alloc.partition]) {
+      upstream.get(alloc.function)?.delete(alloc.node);
+      downstream.get(alloc.node)?.delete(alloc.function);
       addSetEdge(upstream, alloc.function, alloc.partition);
       addSetEdge(downstream, alloc.partition, alloc.function);
       addSetEdge(related, alloc.partition, alloc.function);

@@ -621,3 +621,24 @@ describe("Reprogramming Budget Dashboard, Inspector, and Diagnostic Paths Overla
     expect(diagTable.textContent).toContain("reprogramming_route_unavailable");
   });
 });
+
+it("separates node budget thresholds while retaining other node problems", () => {
+  const model = createDiagnosticReprogrammingBundle();
+  const id = "node-inverter";
+  model.budgets.compute.nodes[id] = {
+    id, dimensions: {}, max_utilization_pct: 10, status: "ok", functions: [], partitions: {},
+  };
+  const { rerender } = render(<ArctionShell mode="readonly" initialView="matrix" model={model} />);
+  const status = (section: string) => screen.getByTestId(`budget-${section}-section`)
+    .querySelector('[data-entity-id="node-inverter"]')!.getAttribute("data-status");
+  expect(status("compute")).toBe("ok");
+  const next = structuredClone(model);
+  next.problems.push({ code: "compute_node_budget_exceeded", entity_id: id, severity: "error", message: "Over capacity" });
+  next.budgets.compute.nodes[id].status = "error";
+  rerender(<ArctionShell mode="readonly" initialView="matrix" model={next} />);
+  expect(status("reprogramming")).toBe("warning");
+  rerender(<ArctionShell mode="readonly" initialView="matrix" model={{ ...next, problems: [
+    ...next.problems, { code: "broken_reference", entity_id: id, severity: "error", message: "Missing reference" },
+  ] }} />);
+  expect(status("reprogramming")).toBe("error");
+});

@@ -9,6 +9,7 @@ import {
   formatDdsQosSummary,
   formatHexId,
   formatMemberBandwidth,
+  formatSdEndpoint,
 } from "./communication/serviceFormat";
 import {
   DiagnosticsMatrixTab,
@@ -475,7 +476,7 @@ export function CommunicationMatrix({
     const sbProblems = problemsByEntity.get(sb.id) ?? [];
     const sdSummary = s?.sd
       ? [
-          s.sd.multicast_ip ? `SD ${s.sd.multicast_ip}${s.sd.port ? `:${s.sd.port}` : ""}` : "SD",
+          ["SD", formatSdEndpoint(s.sd)].filter(Boolean).join(" "),
           s.sd.ttl_s != null ? `TTL ${s.sd.ttl_s}s` : null,
         ].filter(Boolean).join(" · ")
       : "";

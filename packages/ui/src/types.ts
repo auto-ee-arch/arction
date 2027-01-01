@@ -743,7 +743,7 @@ export const ENTITY_KIND_LABELS: Record<EntityKind, string> = {
 
 export interface TraceabilityEntry {
   entity_id: string;
-  kind: EntityKind | "data_element";
+  kind: EntityKind | "data_element" | "compute_partition";
   layer: EntityLayer;
   upstream: string[];
   downstream: string[];

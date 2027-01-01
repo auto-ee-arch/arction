@@ -77,9 +77,7 @@ export function diagnosticNodeMatchesNetwork(
   ) {
     return true;
   }
-  return links.some(
-    (l) => l.network === netId && (l.from_node === node.id || l.to_node === node.id),
-  );
+  return false;
 }
 
 export interface DiagnosticsMatrixTabProps {

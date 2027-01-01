@@ -134,24 +134,28 @@ function shortestPathLinks(
   if (!adj.has(start) || !adj.has(target)) return null;
 
   const prev = new Map<string, { parent: string; linkId: string }>();
-  const visited = new Set<string>([start]);
+  const distance = new Map([[start, 0]]);
   const queue: string[] = [start];
   while (queue.length > 0) {
     const curr = queue.shift()!;
     if (curr === target) break;
     for (const { nbr, linkId } of adj.get(curr) ?? []) {
-      if (visited.has(nbr)) continue;
-      visited.add(nbr);
+      const depth = distance.get(curr)! + 1;
+      if (distance.has(nbr)) {
+        // A second shortest predecessor makes this hop ambiguous.
+        if (distance.get(nbr) === depth) prev.delete(nbr);
+        continue;
+      }
+      distance.set(nbr, depth);
       prev.set(nbr, { parent: curr, linkId });
       queue.push(nbr);
     }
   }
-  if (!visited.has(target)) return null;
   const result = new Set<string>();
   let curr = target;
   while (curr !== start) {
     const step = prev.get(curr);
-    if (!step) break;
+    if (!step) return null;
     result.add(step.linkId);
     curr = step.parent;
   }
@@ -205,7 +209,7 @@ export function communicationPathHighlight(
       const tech = port.technology?.toLowerCase() ?? "";
       portIsEthByNodePort.set(
         key,
-        port.ethernet != null || tech === "ethernet" || tech.includes("ethernet"),
+        port.ethernet != null || tech === "eth" || tech.includes("ethernet"),
       );
     }
   }
@@ -366,10 +370,10 @@ export function communicationPathHighlight(
     const ifaceList = Array.from(ifaceIds);
     for (const consumerNode of consumerNodes) {
       if (consumerNode === providerNode) continue;
-      let foundRouteSegment = false;
+
       for (const ifaceId of ifaceList) {
         const route = bundle.budgets.network.routes[ifaceId];
-        if (!route?.traversed_links.length) continue;
+        if (!route?.traversed_links.length || route.kind === "unrouted") continue;
         if (networkId && !route.traversed_networks.includes(networkId)) continue;
         const routeEthLinks = new Set<string>();
         for (const linkId of route.traversed_links) {
@@ -386,14 +390,13 @@ export function communicationPathHighlight(
           linkById,
         );
         if (seg && seg.size > 0) {
-          foundRouteSegment = true;
           for (const linkId of seg) {
             const link = linkById.get(linkId);
             if (link) addLink(link);
           }
         }
       }
-      if (!foundRouteSegment) {
+      if (!ifaceList.some((id) => bundle.budgets.network.routes[id])) {
         const fallback = shortestPathLinks(providerNode, consumerNode, fallbackCandidates);
         if (fallback) {
           for (const linkId of fallback) {

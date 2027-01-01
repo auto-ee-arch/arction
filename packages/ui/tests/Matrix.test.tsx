@@ -1133,3 +1133,35 @@ it("uses Core-derived usable bit width for E2E-protected opaque Signals and scop
   fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "net-eth-a" } });
   expect(within(sockTable).getByRole("row", { name: /Carrier A Socket/ })).toBeTruthy();
 });
+
+it("shows a standalone SD port in both the matrix and inspector", () => {
+  const bundle = vehicle();
+  bundle.model.service_bindings = [{
+    ...source, id: "sb-port", name: "Port only", protocol: "someip", interface: "display",
+    provider: { node: "node-ccu", ip: "10.20.0.10", l4_port: 30510, l4_protocol: "udp" },
+    consumers: [],
+    someip: {
+      service_id: 1, instance_id: 1, major_version: 1, minor_version: 0,
+      transport: "udp", sd: { port: 30490 },
+    },
+  }];
+  render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
+  fireEvent.click(screen.getByRole("tab", { name: "SOME/IP" }));
+  const table = screen.getByRole("table", { name: "SOME/IP ServiceBindings" });
+  expect(table.textContent).toContain("30490");
+  fireEvent.click(within(screen.getByTestId("search-results")).getByText("sb-port"));
+  expect(screen.getByTestId("entity-inspector").textContent).toContain("30490");
+});
+
+it("excludes physical attachment alone from the diagnostic network filter", () => {
+  const bundle = vehicle();
+  bundle.model.nodes.find(n => n.id === "node-ccu")!.diagnostics = {
+    role: "gateway", doip: { logical_address: 0x100 },
+  };
+  render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
+  fireEvent.click(screen.getByRole("tab", { name: "Diagnostics" }));
+  const table = screen.getByRole("table", { name: "Diagnostic Nodes" });
+  expect(table.textContent).toContain("Central Compute Unit");
+  fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "net-eth-backbone" } });
+  expect(table.textContent).not.toContain("Central Compute Unit");
+});

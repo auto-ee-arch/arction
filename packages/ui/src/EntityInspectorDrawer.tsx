@@ -13,6 +13,7 @@ import {
   formatDdsQosSummary,
   formatHexId,
   formatMemberBandwidth,
+  formatSdEndpoint,
   formatServiceEndpointText,
 } from "./communication/serviceFormat";
 import { boundNetwork, carrierVlanLabel, formatVlanWithSubnet, vlanLabel } from "./vlan";
@@ -219,7 +220,7 @@ function resolveInspectedEntity(
       );
       if (s.sd) {
         const sdParts = [
-          s.sd.multicast_ip && s.sd.port ? `${s.sd.multicast_ip}:${s.sd.port}` : s.sd.multicast_ip,
+          formatSdEndpoint(s.sd),
           s.sd.ttl_s != null ? `TTL ${s.sd.ttl_s}s` : null,
           s.sd.cyclic_offer_ms != null ? `offer ${s.sd.cyclic_offer_ms} ms` : null,
         ].filter(Boolean);

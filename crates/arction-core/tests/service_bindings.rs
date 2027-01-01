@@ -1156,3 +1156,172 @@ fn service_binding_omitting_remote_consumer_fails_validation_and_stays_unpacked(
         "if-body-svc must appear in unpacked_interfaces when consumer node-zcu-r is missing: {unpacked:#?}"
     );
 }
+
+#[test]
+fn inferred_vlans_keep_node_addresses_separate() {
+    let dir = service_project(
+        2,
+        r#"service_bindings:
+  - id: sb-display
+    name: Display
+    interface: if-display-svc
+    protocol: someip
+    network: net-eth
+    provider: {node: node-ccu, ip: 10.20.0.10, l4_port: 30510, l4_protocol: udp}
+    consumers: [{node: node-hmi, ip: 10.20.0.40, l4_port: dynamic, l4_protocol: udp}]
+    someip: {service_id: 1, instance_id: 1, major_version: 1, minor_version: 0, transport: udp}
+  - id: sb-body
+    name: Body
+    interface: if-body-svc
+    protocol: someip
+    network: net-eth
+    provider: {node: node-zcu-f, ip: 10.10.0.20, l4_port: 30511, l4_protocol: udp}
+    consumers:
+      - {node: node-ccu, ip: 10.10.0.10, l4_port: dynamic, l4_protocol: udp}
+      - {node: node-zcu-r, ip: 10.10.0.21, l4_port: dynamic, l4_protocol: udp}
+    someip: {service_id: 2, instance_id: 1, major_version: 1, minor_version: 0, transport: udp}
+"#,
+    );
+    let path = dir.path().join("logical/services.yaml");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(
+        path,
+        source
+            .replace("    vlan_id: 10\n", "")
+            .replace("    vlan_id: 20\n", ""),
+    )
+    .unwrap();
+    let report = check_project(dir.path());
+    assert_eq!(
+        report.budgets.network.routes["if-display-svc"].vlan_id,
+        Some(20)
+    );
+    assert_eq!(
+        report.budgets.network.routes["if-body-svc"].vlan_id,
+        Some(10)
+    );
+    assert!(!report
+        .problems
+        .iter()
+        .any(|p| p.code == "node_vlan_ip_conflict"));
+}
+
+#[test]
+fn reader_qos_edit_keeps_other_reader_comments_and_order() {
+    use arction_core::{patch_entity, FieldPatch};
+    let original = r#"service_bindings:
+  - id: sb-body
+    name: Body
+    interface: if-body-svc
+    protocol: dds
+    provider: {node: node-zcu-f, ip: 10.10.0.20, l4_port: 7400, l4_protocol: udp}
+    consumers:
+      - {node: node-ccu, ip: 10.10.0.10, l4_port: dynamic, l4_protocol: udp}
+      - {node: node-zcu-r, ip: 10.10.0.21, l4_port: dynamic, l4_protocol: udp}
+    dds:
+      domain_id: 0
+      topics:
+        - name: Door
+          type_name: Status
+          qos: {reliability: reliable, durability: volatile}
+          readers:
+            - node: node-ccu
+              qos:
+                reliability: reliable
+                durability: volatile
+                depth: 5 # CCU
+            - node: node-zcu-r
+              qos:
+                reliability: reliable
+                durability: volatile
+                depth: 4 # rear
+"#;
+    let dir = service_project(2, original);
+    let mut doc: serde_json::Value = serde_yaml_ng::from_str(original).unwrap();
+    let dds = &mut doc["service_bindings"][0]["dds"];
+    dds["topics"][0]["readers"][0]["qos"]["depth"] = 6.into();
+    patch_entity(
+        dir.path(),
+        "sb-body",
+        &[FieldPatch::set(["dds"], dds.clone()).unwrap()],
+    )
+    .unwrap();
+    let updated = fs::read_to_string(dir.path().join("communication/services.yaml")).unwrap();
+    assert_eq!(updated, original.replace("depth: 5", "depth: 6"));
+}
+
+#[test]
+fn binding_provider_must_host_the_producer() {
+    let dir = service_project(
+        2,
+        r#"service_bindings:
+  - id: sb-display
+    name: Display
+    interface: if-display-svc
+    protocol: someip
+    provider: {node: node-hmi, ip: 10.20.0.40, l4_port: 30510, l4_protocol: udp}
+    consumers: [{node: node-hmi, ip: 10.20.0.40, l4_port: dynamic, l4_protocol: udp}]
+    someip: {service_id: 1, instance_id: 1, major_version: 1, minor_version: 0, transport: udp}
+"#,
+    );
+    let report = check_project(dir.path());
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.code == "invalid_service_provider"));
+    let bundle = build_pages_bundle(dir.path()).unwrap();
+    assert!(bundle
+        .unpacked_interfaces
+        .unwrap()
+        .iter()
+        .any(|u| u.interface_id == "if-display-svc"));
+}
+
+#[test]
+fn can_only_service_cannot_be_packed_as_someip() {
+    let dir = service_project(2, "service_bindings: []\n");
+    let path = dir.path().join("logical/services.yaml");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(path, source.replace("    vlan_id: 20\n", "")).unwrap();
+    fs::write(
+        dir.path().join("physical/networks/eth.yaml"),
+        r#"networks:
+  - {id: net-can, name: CAN, technology: can, max_bandwidth_mbps: 1}
+links:
+  - {id: link-ccu, name: CCU, from_node: node-ccu, network: net-can}
+  - {id: link-hmi, name: HMI, from_node: node-hmi, network: net-can}
+"#,
+    )
+    .unwrap();
+    let plan = arction_core::suggest_pack(dir.path(), &Default::default()).unwrap();
+    assert!(
+        !plan.draft_yaml.contains("if-display-svc"),
+        "{}",
+        plan.draft_yaml
+    );
+    assert!(plan
+        .conflict_messages
+        .iter()
+        .any(|m| m.contains("if-display-svc") && m.contains("Ethernet")));
+    fs::write(
+        dir.path().join("communication/services.yaml"),
+        r#"service_bindings:
+  - id: sb-display
+    name: Display
+    interface: if-display-svc
+    protocol: someip
+    provider: {node: node-ccu, ip: 10.20.0.10, l4_port: 30510, l4_protocol: udp}
+    consumers: [{node: node-hmi, ip: 10.20.0.40, l4_port: dynamic, l4_protocol: udp}]
+    someip: {service_id: 1, instance_id: 1, major_version: 1, minor_version: 0, transport: udp}
+"#,
+    )
+    .unwrap();
+    let report = check_project(dir.path());
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.code == "invalid_service_route"));
+    assert!(report.problems.iter().any(
+        |p| p.code == "unpacked_interface" && p.entity_id.as_deref() == Some("if-display-svc")
+    ));
+}

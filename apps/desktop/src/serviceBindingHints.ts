@@ -56,7 +56,7 @@ export function computeServiceBindingLiveHints(
   }
 
   const explicitVlan = values.vlan_id?.trim() ? Number(values.vlan_id) : undefined;
-  const vlanId = explicitVlan ?? iface?.vlan_id;
+  const vlanId = explicitVlan ?? iface?.vlan_id ?? bundle.budgets.network.routes[ifaceId]?.vlan_id;
   const networkId = values.network?.trim() || undefined;
   const net = resolveVlanNetwork(bundle, networkId, vlanId);
   const subnet =

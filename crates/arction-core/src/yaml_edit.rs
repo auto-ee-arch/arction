@@ -374,6 +374,24 @@ fn find_nested_mapping_entry(
     Some(entry)
 }
 
+/// A block sequence can be edited as its own YAML section without changing indentation.
+pub(crate) fn nested_sequence_range(
+    src: &str,
+    section: &str,
+    item_index: usize,
+    path: &[String],
+) -> Option<std::ops::Range<usize>> {
+    let span = *extract_section_item_spans(src)
+        .get(section)?
+        .get(item_index)?;
+    let lines = split_lines(src);
+    let entry = find_nested_mapping_entry(&lines, span.start_line - 1, span.end_line - 1, path)?;
+    if entry.is_flow_value || entry.key_line_idx == entry.end_line_idx {
+        return None;
+    }
+    Some(lines[entry.key_line_idx].start..lines[entry.end_line_idx].end)
+}
+
 /// Apply a path-based field edit inside a nested sequence item (e.g., `partitions[i]`, `ports[i]`,
 /// or `ethernet.vlans[i]`) of an entity at `(section_key, item_index)`.
 pub(crate) fn apply_nested_seq_item_field_edit(

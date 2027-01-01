@@ -38,9 +38,11 @@ struct BandwidthLoad {
 
 impl BandwidthLoad {
     fn add(&mut self, iface_id: &str, demand: BandwidthDemand) {
-        self.avg_mbps += demand.avg_mbps;
-        self.peak_mbps += demand.peak_mbps;
-        self.interfaces.insert(iface_id.to_string());
+        // A variable stream already covers its full rate, including any unmapped elements.
+        if self.interfaces.insert(iface_id.to_string()) {
+            self.avg_mbps += demand.avg_mbps;
+            self.peak_mbps += demand.peak_mbps;
+        }
     }
 
     pub(super) fn add_frame(&mut self, frame_id: &str, demand: BandwidthDemand) {
@@ -782,7 +784,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
     }
 
     let packing = frames::Packing::new(project);
-    let socket_packing = sockets::SocketPacking::new(project, &interface_demands, &mut problems);
+    let socket_packing = sockets::SocketPacking::new(project, &mut problems);
     let mut service_bindings_by_iface: BTreeMap<&str, &str> = BTreeMap::new();
     if project.manifest.supports_v2_packing() {
         for sb in &project.service_bindings {
@@ -1095,13 +1097,27 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             wires: Some(&wires),
         };
         let socket_plan = socket_packing.plan_interface(
-            &iface.item.id,
-            iface.item.vlan_id,
+            &iface.item,
+            producer_node,
             vlan_id,
             &traversed_links,
             &traversed_networks,
             &socket_topo,
         );
+        for &id in &socket_plan.reversed {
+            let socket = project.socket_connections.iter().find(|s| s.item.id == id);
+            problems.push(Problem {
+                code: "invalid_udp_direction".into(),
+                severity: Severity::Error,
+                entity_id: Some(id.to_owned()),
+                file: socket.map(|s| s.file.clone()),
+                line: socket.and_then(|s| s.span.map(|sp| sp.start_line)),
+                message: format!(
+                    "UDP SocketConnection '{id}' sends against Signal '{}' flow",
+                    iface.item.id
+                ),
+            });
+        }
         let bound_service_id = (iface.item.kind == InterfaceKind::Service)
             .then(|| service_bindings_by_iface.get(iface.item.id.as_str()).copied())
             .flatten();
@@ -1171,8 +1187,13 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         wires: Some(&wires),
     };
     let unpacked_interfaces = project.manifest.supports_v2_packing().then(|| {
-        let unpacked =
-            packing::compute_unpacked_interfaces(project, &routes, &fn_to_node, &socket_topo);
+        let unpacked = packing::compute_unpacked_interfaces(
+            project,
+            &routes,
+            &fn_to_node,
+            &socket_topo,
+            &mut problems,
+        );
         if let Some(severity) =
             crate::validator::rule_severity(project, "unpacked_interface", Severity::Error)
         {

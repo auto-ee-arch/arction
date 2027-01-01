@@ -1360,11 +1360,13 @@ fn assert_no_cross_layer_cycles(
         }
         if matches!(
             entry.kind,
-            EntityKind::Pdu
-                | EntityKind::Frame
-                | EntityKind::ScheduleTable
-                | EntityKind::SocketConnection
-                | EntityKind::ServiceBinding
+            arction_core::TraceKind::Entity(
+                EntityKind::Pdu
+                    | EntityKind::Frame
+                    | EntityKind::ScheduleTable
+                    | EntityKind::SocketConnection
+                    | EntityKind::ServiceBinding
+            )
         ) {
             let up = collect_transitive(traceability, id, true);
             let down = collect_transitive(traceability, id, false);
@@ -1850,4 +1852,116 @@ socket_connections:
         "socket VLAN 20 conflicting with Interface.vlan_id 10 must emit vlan_conflict, got {:?}",
         r3.problems
     );
+}
+
+#[test]
+fn split_variable_stream_charges_each_resource_once() {
+    let dir = eth_project(
+        2,
+        "rules: {unpacked_interface: off}",
+        DEFAULT_NETWORKS,
+        r#"pdus:
+  - id: pdu-a
+    name: A
+    length_kind: variable
+    max_length_bytes: 512
+    mappings: [{element: de-a, start_bit: 0, byte_order: little_endian}]
+  - id: pdu-b
+    name: B
+    length_kind: variable
+    max_length_bytes: 512
+    mappings: [{element: de-b, start_bit: 0, byte_order: little_endian}]
+socket_connections:
+  - id: sock-cam
+    name: Camera
+    protocol: udp
+    network: net-eth
+    pdus: [pdu-a, pdu-b]
+    provider: {node: node-cam, ip: 10.10.0.21, l4_port: dynamic}
+    consumers: [{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}]
+"#,
+    );
+    let path = dir.path().join("logical/adas.yaml");
+    let source = fs::read_to_string(&path).unwrap();
+    let mut camera = source
+        .split("  - id: if-radar-obj")
+        .next()
+        .unwrap()
+        .to_string();
+    camera.push_str("    data_elements:\n      - {id: de-a, name: A, type: uint, length_bits: 32}\n      - {id: de-b, name: B, type: uint, length_bits: 32}\n");
+    fs::write(path, camera).unwrap();
+    let report = check_project(dir.path());
+    let budget = &report.budgets.network;
+    for load in [&budget.networks["net-eth"], &budget.links["link-cam-zcu"]] {
+        assert_eq!((load.avg_mbps, load.peak_mbps), (320., 450.));
+    }
+    assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
+
+    // Loss of one carrier must not add another half-stream on top of the explicit total.
+    let path = dir.path().join("communication/sockets.yaml");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(
+        path,
+        source.replace("pdus: [pdu-a, pdu-b]", "pdus: [pdu-a]"),
+    )
+    .unwrap();
+    let partial = check_project(dir.path());
+    let load = &partial.budgets.network.networks["net-eth"];
+    assert_eq!((load.avg_mbps, load.peak_mbps), (320., 450.));
+    assert!(partial
+        .problems
+        .iter()
+        .any(|p| p.code == "partially_packed"));
+}
+
+#[test]
+fn oversized_udp_datagram_reports_exact_size_without_wrapping() {
+    let comm = format!(
+        r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-radar
+    name: Radar
+    protocol: udp
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
+    consumers: [{{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}}]
+"#
+    )
+    .replace("length_bytes: 100", "length_bytes: 18446744073709551615");
+    let dir = eth_project(2, "", DEFAULT_NETWORKS, &comm);
+    let report = check_project(dir.path());
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.code == "udp_fragmentation" && p.message.contains("18446744073709551643 B")));
+}
+
+#[test]
+fn reversed_udp_cannot_cover_a_producer_to_consumer_route() {
+    let dir = eth_project(
+        2,
+        "",
+        DEFAULT_NETWORKS,
+        &format!(
+            r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-reversed
+    name: Reversed camera
+    protocol: udp
+    pdus: [pdu-cam]
+    provider: {{node: node-ccu, ip: 10.10.0.10, l4_port: dynamic}}
+    consumers: [{{node: node-cam, ip: 10.10.0.21, l4_port: 5000}}]
+"#
+        ),
+    );
+    let report = check_project(dir.path());
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.code == "invalid_udp_direction"
+            && p.entity_id.as_deref() == Some("sock-reversed")));
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.code == "unpacked_interface" && p.entity_id.as_deref() == Some("if-cam-video")));
 }

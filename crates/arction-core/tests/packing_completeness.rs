@@ -1526,3 +1526,44 @@ fn impact_analysis_classifies_someip_member_properties_frame_id_and_schedule_tab
         );
     }
 }
+
+#[test]
+fn v1_rejects_v2_rule_overrides_as_unknown() {
+    let dir = TempDir::new().unwrap();
+    let rules = "rules: {unpacked_interface: off, partially_packed: off, udp_fragmentation: off, reprogramming_budget_warning: off, reprogramming_budget_exceeded: off}\n";
+    for (version, expected) in [(1, 5), (2, 0)] {
+        write_packing_fixture(dir.path(), version, rules, false);
+        let report = check_project(dir.path());
+        assert_eq!(
+            report
+                .problems
+                .iter()
+                .filter(|p| p.code == "unknown_rule_code")
+                .count(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn oversized_element_sum_is_reported_without_wrapping_pack_offsets() {
+    let dir = TempDir::new().unwrap();
+    write_packing_fixture(dir.path(), 2, "", true);
+    let path = dir.path().join("logical/core.yaml");
+    let source = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        path,
+        source.replace("length_bits: 16", "length_bits: 18446744073709551615"),
+    )
+    .unwrap();
+    let report = check_project(dir.path());
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.code == "signal_payload_exceeded"));
+    let plan = arction_core::suggest_pack(dir.path(), &Default::default()).unwrap();
+    assert!(plan
+        .conflict_messages
+        .iter()
+        .any(|msg| msg.contains("overflow")));
+}

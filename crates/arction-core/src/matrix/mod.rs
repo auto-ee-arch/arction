@@ -461,6 +461,28 @@ struct DerivationContext<'a> {
 }
 
 impl<'a> DerivationContext<'a> {
+    fn carrier_vlan(
+        &self,
+        network: Option<&str>,
+        explicit: Option<u16>,
+        iface: Option<&str>,
+    ) -> String {
+        let route = iface.and_then(|id| self.bundle.budgets.network.routes.get(id));
+        let vlan = explicit
+            .or_else(|| iface.and_then(|id| self.interfaces.get(id)?.vlan_id))
+            .or_else(|| route?.vlan_id);
+        let net = network.or_else(|| {
+            let mut candidates = route?.traversed_networks.iter().filter(|id| {
+                self.networks
+                    .get(id.as_str())
+                    .is_some_and(|n| n.is_ethernet())
+            });
+            let first = candidates.next()?;
+            candidates.next().is_none().then_some(first.as_str())
+        });
+        format_vlan(net, vlan, &self.networks)
+    }
+
     fn new(bundle: &'a PagesModelBundle, active_net: Option<&'a str>) -> Self {
         let model = &bundle.model;
         let pdus = model
@@ -822,7 +844,12 @@ fn derive_socket_rows(ctx: &DerivationContext<'_>) -> Vec<SocketMatrixRow> {
     for sc_ent in sockets {
         let sc = &sc_ent.item;
         let owner = sc_ent.resolved_owner.clone().unwrap_or_default();
-        let vlan = format_vlan(sc.network.as_deref(), sc.vlan_id, &ctx.networks);
+        let network = sc.network.as_deref().or_else(|| {
+            match ctx.bundle.socket_carrier_networks.get(&sc.id)?.as_slice() {
+                [id] => Some(id.as_str()),
+                _ => None,
+            }
+        });
         let provider = format_socket_endpoint(&sc.provider);
         let consumers: Vec<String> = sc.consumers.iter().map(format_socket_endpoint).collect();
         let tcp_role = sc
@@ -881,7 +908,7 @@ fn derive_socket_rows(ctx: &DerivationContext<'_>) -> Vec<SocketMatrixRow> {
                     socket_name: sc.name.clone(),
                     protocol: protocol.clone(),
                     network: sc.network.clone().unwrap_or_default(),
-                    vlan: vlan.clone(),
+                    vlan: ctx.carrier_vlan(network, sc.vlan_id, sig.map(|s| s.id.as_str())),
                     priority: sc.priority,
                     provider: provider.clone(),
                     consumers: consumers.clone(),
@@ -933,7 +960,7 @@ fn derive_someip_rows(ctx: &DerivationContext<'_>) -> Vec<SomeIpMatrixRow> {
     for sb_ent in someip_bindings {
         let sb = &sb_ent.item;
         let owner = sb_ent.resolved_owner.clone().unwrap_or_default();
-        let vlan = format_vlan(sb.network.as_deref(), sb.vlan_id, &ctx.networks);
+        let vlan = ctx.carrier_vlan(sb.network.as_deref(), sb.vlan_id, Some(&sb.interface));
         let provider = format_service_endpoint(&sb.provider);
         let consumers: Vec<String> = sb.consumers.iter().map(format_service_endpoint).collect();
         let Some(cfg) = sb.someip.as_ref() else {
@@ -1109,7 +1136,7 @@ fn derive_dds_rows(ctx: &DerivationContext<'_>) -> Vec<DdsMatrixRow> {
     for sb_ent in dds_bindings {
         let sb = &sb_ent.item;
         let owner = sb_ent.resolved_owner.clone().unwrap_or_default();
-        let vlan = format_vlan(sb.network.as_deref(), sb.vlan_id, &ctx.networks);
+        let vlan = ctx.carrier_vlan(sb.network.as_deref(), sb.vlan_id, Some(&sb.interface));
         let provider = format_service_endpoint(&sb.provider);
         let consumers: Vec<String> = sb.consumers.iter().map(format_service_endpoint).collect();
         let Some(cfg) = sb.dds.as_ref() else {

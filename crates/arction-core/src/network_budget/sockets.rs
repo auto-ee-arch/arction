@@ -20,13 +20,14 @@ fn eth_l2_bytes(has_vlan: bool) -> u64 {
 
 fn udp_wire_bytes(pdu_len: u64, has_vlan: bool) -> (f64, bool) {
     let l2 = eth_l2_bytes(has_vlan);
-    let ip_payload = UDP_HEADER_BYTES + pdu_len;
-    if ip_payload + IPV4_HEADER_BYTES <= ETH_MTU_BYTES {
-        let frame = (ip_payload + IPV4_HEADER_BYTES + l2).max(ETH_MIN_FRAME_BYTES);
+    let ip_payload = u128::from(pdu_len) + u128::from(UDP_HEADER_BYTES);
+    let fragment_size = u128::from(IPV4_MAX_FRAG_PAYLOAD);
+    if ip_payload <= fragment_size {
+        let frame = (ip_payload as u64 + IPV4_HEADER_BYTES + l2).max(ETH_MIN_FRAME_BYTES);
         (frame as f64, false)
     } else {
-        let full_frags = ip_payload / IPV4_MAX_FRAG_PAYLOAD;
-        let rem = ip_payload % IPV4_MAX_FRAG_PAYLOAD;
+        let full_frags = ip_payload / fragment_size;
+        let rem = (ip_payload % fragment_size) as u64;
         let full_frame = (IPV4_MAX_FRAG_PAYLOAD + IPV4_HEADER_BYTES + l2) as f64;
         let rem_frame = if rem > 0 {
             (rem + IPV4_HEADER_BYTES + l2).max(ETH_MIN_FRAME_BYTES) as f64
@@ -54,23 +55,32 @@ fn tcp_wire_bytes(pdu_len: u64, has_vlan: bool, overhead_factor: Option<f64>) ->
     data_bytes + (segments as f64 * 0.5) * ack_bytes
 }
 
-pub(super) type ResourcePduEntries<'a> =
-    BTreeMap<(&'a str, &'a str), Vec<(&'a str, BandwidthDemand)>>;
+pub(super) type ResourcePduEntries<'a> = BTreeMap<(&'a str, &'a str), Vec<SocketCharge<'a>>>;
+
+pub(super) enum SocketCharge<'a> {
+    Stream(&'a str),
+    Fixed(&'a str, BandwidthDemand),
+}
 
 struct SocketPduCost<'a> {
     socket: &'a SocketConnection,
     unit_key: String,
     has_explicit_vlan: bool,
-    demand_untagged: BandwidthDemand,
-    demand_tagged: BandwidthDemand,
+    fixed: Option<(BandwidthDemand, BandwidthDemand)>,
 }
 
 impl SocketPduCost<'_> {
-    fn demand(&self, route_has_vlan: bool) -> BandwidthDemand {
-        if self.has_explicit_vlan || route_has_vlan {
-            self.demand_tagged
-        } else {
-            self.demand_untagged
+    fn charge(&self, route_has_vlan: bool) -> SocketCharge<'_> {
+        match self.fixed {
+            None => SocketCharge::Stream(&self.unit_key),
+            Some((untagged, tagged)) => SocketCharge::Fixed(
+                &self.unit_key,
+                if self.has_explicit_vlan || route_has_vlan {
+                    tagged
+                } else {
+                    untagged
+                },
+            ),
         }
     }
 }
@@ -88,10 +98,63 @@ pub(crate) struct SocketTopologyContext<'a> {
     pub wires: Option<&'a BTreeMap<&'a str, super::WireVlans>>,
 }
 
+impl SocketTopologyContext<'_> {
+    // A gateway can send UDP downstream, but cannot receive it from a node
+    // reachable only through that same gateway. Keep redundant paths intact.
+    pub(crate) fn reversed_udp<'a>(
+        &self,
+        sc: &SocketConnection,
+        producer: &str,
+        route_links: impl Iterator<Item = &'a str>,
+    ) -> bool {
+        if sc.protocol != SocketProtocol::Udp || sc.provider.node == producer {
+            return false;
+        }
+        let links: BTreeSet<_> = route_links.collect();
+        sc.consumers.iter().any(|ep| {
+            if ep.node == producer {
+                return true;
+            }
+            let upstream = links
+                .iter()
+                .copied()
+                .filter(|id| {
+                    self.links.get(id).is_some_and(|link| {
+                        link.from_node != ep.node && link.to_node.as_ref() != Some(&ep.node)
+                    })
+                })
+                .collect();
+            segment_links_between(producer, &sc.provider.node, &upstream, self.links).is_none()
+                && segment_links_between(producer, &sc.provider.node, &links, self.links).is_some()
+        })
+    }
+
+    pub(crate) fn service_reachable<'a>(
+        &self,
+        route: &crate::problems::ResolvedInterfaceRoute,
+        network: Option<&str>,
+        provider: &str,
+        mut consumers: impl Iterator<Item = &'a str>,
+    ) -> bool {
+        let links = route
+            .traversed_links
+            .iter()
+            .filter_map(|id| self.eth_links.get(id.as_str()).copied())
+            .filter(|id| {
+                network.is_none_or(|net| {
+                    self.bindings
+                        .effective(self.links[id])
+                        .is_none_or(|n| n == net)
+                })
+            })
+            .collect();
+        consumers.all(|node| segment_links_between(provider, node, &links, self.links).is_some())
+    }
+}
+
 impl<'a> SocketPacking<'a> {
     pub fn new(
         project: &'a LoadedProject,
-        interface_demands: &BTreeMap<&'a str, BandwidthDemand>,
         problems: &mut Vec<Problem>,
     ) -> Self {
         let mut result = Self::default();
@@ -107,16 +170,12 @@ impl<'a> SocketPacking<'a> {
             .collect();
 
         let mut pdu_rates: BTreeMap<&'a str, (f64, f64)> = BTreeMap::new();
-        let mut pdu_var_demands: BTreeMap<&'a str, BandwidthDemand> = BTreeMap::new();
         let mut pdu_has_iface_vlan: BTreeMap<&'a str, bool> = BTreeMap::new();
 
         for p in &project.pdus {
             let pdu = &p.item;
             let mut avg_hz = 0.0f64;
             let mut peak_hz = 0.0f64;
-            let mut var_avg = 0.0f64;
-            let mut var_peak = 0.0f64;
-            let mut seen_var_ifaces = BTreeSet::new();
             let mut has_vlan = false;
 
             for m in &pdu.mappings {
@@ -130,21 +189,9 @@ impl<'a> SocketPacking<'a> {
                     let (sig_avg, sig_peak) = target.signal.pdu_rate_hz(pdu.length_bytes);
                     avg_hz = avg_hz.max(sig_avg);
                     peak_hz = peak_hz.max(sig_peak);
-                } else if seen_var_ifaces.insert(target.signal.id.as_str()) {
-                    if let Some(&d) = interface_demands.get(target.signal.id.as_str()) {
-                        var_avg += d.avg_mbps;
-                        var_peak += d.peak_mbps;
-                    }
                 }
             }
             pdu_rates.insert(pdu.id.as_str(), (avg_hz, peak_hz));
-            pdu_var_demands.insert(
-                pdu.id.as_str(),
-                BandwidthDemand {
-                    avg_mbps: var_avg,
-                    peak_mbps: var_peak,
-                },
-            );
             pdu_has_iface_vlan.insert(pdu.id.as_str(), has_vlan);
         }
 
@@ -163,17 +210,8 @@ impl<'a> SocketPacking<'a> {
                         .copied()
                         .unwrap_or(false);
 
-                let (demand_untagged, demand_tagged) = match pdu.length_kind {
-                    LengthKind::Variable => {
-                        let d = pdu_var_demands
-                            .get(pdu.id.as_str())
-                            .copied()
-                            .unwrap_or(BandwidthDemand {
-                                avg_mbps: 0.0,
-                                peak_mbps: 0.0,
-                            });
-                        (d, d)
-                    }
+                let fixed = match pdu.length_kind {
+                    LengthKind::Variable => None,
                     LengthKind::Fixed => {
                         let Some(len) = pdu.length_bytes.filter(|&n| n > 0) else {
                             continue;
@@ -188,7 +226,8 @@ impl<'a> SocketPacking<'a> {
                                 let (tagged, _) = udp_wire_bytes(len, true);
                                 if fragmented {
                                     if let Some(severity) = frag_severity {
-                                        let datagram_bytes = len + UDP_HEADER_BYTES + IPV4_HEADER_BYTES;
+                                        let datagram_bytes = u128::from(len)
+                                            + u128::from(UDP_HEADER_BYTES + IPV4_HEADER_BYTES);
                                         problems.push(Problem {
                                             code: "udp_fragmentation".into(),
                                             severity,
@@ -225,17 +264,20 @@ impl<'a> SocketPacking<'a> {
                         {
                             continue;
                         }
-                        (d_untagged, d_tagged)
+                        Some((d_untagged, d_tagged))
                     }
                 };
 
-                result.by_pdu.entry(pdu.id.as_str()).or_default().push(SocketPduCost {
-                    socket: sc,
-                    unit_key: format!("{}:{}", sc.id, pdu.id),
-                    has_explicit_vlan,
-                    demand_untagged,
-                    demand_tagged,
-                });
+                result
+                    .by_pdu
+                    .entry(pdu.id.as_str())
+                    .or_default()
+                    .push(SocketPduCost {
+                        socket: sc,
+                        unit_key: format!("{}:{}", sc.id, pdu.id),
+                        has_explicit_vlan,
+                        fixed,
+                    });
             }
         }
 
@@ -244,15 +286,15 @@ impl<'a> SocketPacking<'a> {
 
     pub fn plan_interface(
         &'a self,
-        signal: &'a str,
-        iface_vlan: Option<u16>,
+        iface: &'a crate::model::Interface,
+        producer: Option<&str>,
         route_vlan: Option<u16>,
         traversed_links: &BTreeSet<&'a str>,
         traversed_networks: &BTreeSet<&'a str>,
         topo: &SocketTopologyContext<'a>,
     ) -> InterfaceSocketPlan<'a> {
         let mut plan = InterfaceSocketPlan::default();
-        let pdu_ids = self.signals.pdu_ids(signal);
+        let pdu_ids = self.signals.pdu_ids(&iface.id);
         if pdu_ids.is_empty() {
             return plan;
         }
@@ -270,9 +312,15 @@ impl<'a> SocketPacking<'a> {
                 continue;
             };
             for entry in entries {
+                if producer.is_some_and(|node| {
+                    topo.reversed_udp(entry.socket, node, traversed_links.iter().copied())
+                }) {
+                    plan.reversed.insert(&entry.socket.id);
+                    continue;
+                }
                 let seg_links = socket_covered_eth_links(
                     entry.socket,
-                    iface_vlan,
+                    iface.vlan_id,
                     route_vlan,
                     traversed_networks,
                     &route_eth_links,
@@ -294,18 +342,17 @@ impl<'a> SocketPacking<'a> {
                         seg_nets.insert(net_id);
                     }
                 }
-                let demand = entry.demand(route_vlan.is_some());
                 for link_id in seg_links {
                     plan.link_entries
                         .entry((link_id, pdu_id))
                         .or_default()
-                        .push((entry.unit_key.as_str(), demand));
+                        .push(entry.charge(route_vlan.is_some()));
                 }
                 for net_id in seg_nets {
                     plan.network_entries
                         .entry((net_id, pdu_id))
                         .or_default()
-                        .push((entry.unit_key.as_str(), demand));
+                        .push(entry.charge(route_vlan.is_some()));
                 }
             }
         }
@@ -324,8 +371,14 @@ impl<'a> SocketPacking<'a> {
             let Some(items) = entries.get(&(resource_id, pdu)) else {
                 return false;
             };
-            for &(unit_key, demand) in items {
-                load.add_socket(unit_key, demand);
+            for item in items {
+                match item {
+                    SocketCharge::Stream(key) => {
+                        load.sockets.insert((*key).to_owned());
+                        load.add(signal, estimate);
+                    }
+                    SocketCharge::Fixed(key, demand) => load.add_socket(key, *demand),
+                }
             }
             true
         });
@@ -334,6 +387,7 @@ impl<'a> SocketPacking<'a> {
 
 #[derive(Default)]
 pub(super) struct InterfaceSocketPlan<'a> {
+    pub reversed: BTreeSet<&'a str>,
     pub network_entries: ResourcePduEntries<'a>,
     pub link_entries: ResourcePduEntries<'a>,
 }

@@ -2750,3 +2750,53 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     });
   });
 });
+
+it("checks provider addresses against a socket on the inferred route VLAN", async () => {
+  const bundle = createAuthoringFixtureBundle();
+  bundle.schema_version = 2;
+  const eth = bundle.model.networks.find(n => n.id === "net-eth-backbone")!;
+  eth.ethernet = { vlans: [{ id: 10, subnet: "10.10.0.0/24" }], queues: [] };
+  const signal = bundle.model.interfaces[0];
+  delete signal.vlan_id;
+  bundle.budgets.network.routes[signal.id] = {
+    interface_id: signal.id, kind: "inferred", vlan_id: 10, avg_mbps: 1, peak_mbps: 1,
+    traversed_networks: [eth.id], traversed_links: [],
+  };
+  bundle.model.pdus = [{
+    id: "pdu-inferred", name: "Objects", length_kind: "fixed", length_bytes: 16,
+    mappings: [{interface: signal.id, start_bit: 0, byte_order: "little_endian"}],
+    source_file: "communication/pdus.yaml",
+  }];
+  bundle.model.socket_connections = [{
+    id: "sock-inferred", name: "Objects", network: eth.id, protocol: "udp", pdus: ["pdu-inferred"],
+    provider: {node: "node-ccu", ip: "10.10.0.50", l4_port: "dynamic"},
+    consumers: [{node: "node-front-radar", ip: "10.10.0.60", l4_port: 5000}],
+    source_file: "communication/sockets.yaml",
+  }];
+  const { backend } = createAuthoringBackend(bundle);
+  render(<App backend={backend} />);
+  await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+  fireEvent.click(screen.getByRole("tab", { name: "Communication Matrix" }));
+  fireEvent.click(screen.getByRole("button", { name: "+ Add SocketConnection" }));
+  const dialog = within(await screen.findByRole("dialog", { name: /create socketconnection/i }));
+  fireEvent.change(dialog.getByLabelText("Provider Node"), {target: {value: "node-ccu"}});
+  fireEvent.change(dialog.getByLabelText("Provider IP"), {target: {value: "10.10.0.99"}});
+  expect(dialog.queryAllByRole("alert").map(a => a.textContent).join()).toContain("already uses IP 10.10.0.50");
+});
+
+it("warns before deleting a Team owning a Frame and ScheduleTable", async () => {
+  const bundle = createAuthoringFixtureBundle();
+  bundle.schema_version = 2;
+  const bus = { network: "net-lin", owner: "team-adas", source_file: "communication/lin.yaml" };
+  bundle.model.frames = [{ ...bus, id: "frame-door", name: "Door", frame_id: 4, length_bytes: 2,
+    publisher: "node-ccu", pdu: "pdu-door" }];
+  bundle.model.schedule_tables = [{ ...bus, id: "table-door", name: "Polling",
+    slots: [{frame: "frame-door", delay_ms: 10}] }];
+  render(<App backend={createAuthoringBackend(bundle).backend} />);
+  await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+  fireEvent.click(within(screen.getByTestId("search-results")).getByText("team-adas", {selector: ".arction-mono"}));
+  fireEvent.click(within(screen.getByTestId("entity-inspector")).getByRole("button", {name: /^delete$/i}));
+  const confirmation = screen.getByTestId("delete-confirmation").textContent;
+  expect(confirmation).toContain("frame-door");
+  expect(confirmation).toContain("table-door");
+});

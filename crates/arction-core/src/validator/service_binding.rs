@@ -550,6 +550,15 @@ pub(super) fn validate_service_bindings(project: &LoadedProject, problems: &mut 
                 }
 
                 if let Some(p_node) = iface.producer_id().and_then(|p| fn_to_node.get(p).copied()) {
+                    if sb.provider.node != p_node {
+                        fail(
+                            "invalid_service_provider",
+                            format!(
+                                "Service '{}' is produced on '{p_node}', not '{}'",
+                                iface.id, sb.provider.node
+                            ),
+                        );
+                    }
                     let mut saw_same = false;
                     let mut expected_remote_consumers: BTreeSet<&str> = BTreeSet::new();
                     for c_fn in &iface.consumers {

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import {
   buildCli,
+  example3Dir,
   fixtureRoot,
   createV1Vehicle,
   zonalVehicle,
@@ -50,6 +51,18 @@ function loadDeployPagesWorkflow(): DeployPagesWorkflowDoc {
 
 function getBuildStep(workflow: DeployPagesWorkflowDoc, stepId: string): WorkflowStep {
   return getWorkflowStep(workflow, "build", stepId, "deploy-pages.yml");
+}
+
+function compareEnv(workflow: DeployPagesWorkflowDoc, input: string) {
+  const resolved = runBashStep(getBuildStep(workflow, "resolve-compare").run!, {
+    ARCTION_COMPARE: input,
+  });
+  expect(resolved.status, resolved.stderr).toBe(0);
+  return {
+    ARCTION_COMPARE: input,
+    ARCTION_COMPARE_DISABLED: resolved.outputs.compare_disabled,
+    ARCTION_COMPARE_AUTO: resolved.outputs.compare_auto,
+  };
 }
 
 describe("arction-pages-ui release packaging and release.yml contract", () => {
@@ -187,6 +200,9 @@ describe("reusable deploy-pages.yml workflow contract", () => {
 
     const resolveCompareStep = getBuildStep(workflow, "resolve-compare");
     expect(resolveCompareStep.run).toBeDefined();
+    const buildEnv = getBuildStep(workflow, "build-site").env;
+    expect(buildEnv?.ARCTION_COMPARE_DISABLED).toContain("steps.resolve-compare.outputs.compare_disabled");
+    expect(buildEnv?.ARCTION_COMPARE_AUTO).toContain("steps.resolve-compare.outputs.compare_auto");
 
     const checkoutStep = (workflow.jobs?.build?.steps ?? []).find((s) =>
       (s.uses ?? "").startsWith("actions/checkout@"),
@@ -419,6 +435,7 @@ describe("reusable deploy-pages.yml workflow contract", () => {
           ARCTION_CLI: downloaded.outputs.cli_path,
           ARCTION_UI_BUNDLE: downloaded.outputs.ui_bundle_path,
           ARCTION_PROJECT_PATH: ".",
+          ...compareEnv(workflow, "auto"),
         },
         fixtureRoot,
       );
@@ -643,6 +660,7 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
             ARCTION_CLI: cliBin,
             ARCTION_UI_BUNDLE: path.join(distDir, "arction-pages-ui-v0.3.0.tar.gz"),
             ARCTION_PROJECT_PATH: ".",
+            ...compareEnv(workflow, "auto"),
           },
           candidate,
         );
@@ -842,7 +860,7 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
             ARCTION_CLI: cliBin,
             ARCTION_UI_BUNDLE: uiArchive,
             ARCTION_PROJECT_PATH: ".",
-            ARCTION_COMPARE: "auto",
+            ...compareEnv(workflow, "auto"),
           },
           repoDir,
         );
@@ -868,7 +886,7 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
               ARCTION_CLI: cliBin,
               ARCTION_UI_BUNDLE: uiArchive,
               ARCTION_PROJECT_PATH: ".",
-              ARCTION_COMPARE: compareValue,
+              ...compareEnv(workflow, compareValue),
             },
             repoDir,
           );
@@ -893,7 +911,7 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
             ARCTION_CLI: cliBin,
             ARCTION_UI_BUNDLE: uiArchive,
             ARCTION_PROJECT_PATH: ".",
-            ARCTION_COMPARE: "release-v1.1, v1.0.0",
+            ...compareEnv(workflow, "release-v1.1, v1.0.0"),
           },
           repoDir,
         );
@@ -931,12 +949,6 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
     60_000,
   );
 
-  const example3Dir =
-    process.env.ARCTION_EXAMPLE3_DIR ??
-    (fs.existsSync(path.resolve(workspaceRoot, "../ee-arch-example3/arction.yaml"))
-      ? path.resolve(workspaceRoot, "../ee-arch-example3")
-      : undefined);
-
   it.skipIf(!example3Dir)(
     "assembles multi-version comparisons via deploy-pages.yml against an explicit commit range from ee-arch-example3 (read-only) and renders in Pages",
     async () => {
@@ -959,7 +971,7 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
             ARCTION_CLI: cliBin,
             ARCTION_UI_BUNDLE: uiArchive,
             ARCTION_PROJECT_PATH: ".",
-            ARCTION_COMPARE: "5ccb288..7c2202c, 50fcaf9",
+            ...compareEnv(workflow, "5ccb288..7c2202c, 50fcaf9"),
           },
           repoDir,
         );

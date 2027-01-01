@@ -1855,6 +1855,18 @@ pub(crate) struct SignalIndex<'a> {
 }
 
 impl LoadedProject {
+    pub(crate) fn unique_ethernet_network_for_vlan(&self, vid: u16) -> Option<&str> {
+        let mut matches = self.networks.iter().map(|n| &n.item).filter(|net| {
+            net.is_ethernet()
+                && net
+                    .ethernet
+                    .as_ref()
+                    .is_some_and(|eth| eth.vlans.iter().any(|v| v.id == vid))
+        });
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first.id.as_str())
+    }
+
     pub(crate) fn signal_index(&self) -> SignalIndex<'_> {
         let mut targets = BTreeMap::new();
         for signal in self

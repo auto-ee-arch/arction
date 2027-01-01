@@ -60,7 +60,14 @@ impl Planner<'_> {
                         start_bit,
                         byte_order: ByteOrder::LittleEndian,
                     });
-                    start_bit += elem.length_bits;
+                    let Some(end_bit) = start_bit.checked_add(elem.length_bits) else {
+                        self.draft.conflict_messages.push(format!(
+                            "DataElement bit offset overflow on Signal '{}'",
+                            iface.id
+                        ));
+                        return iface_pdus;
+                    };
+                    start_bit = end_bit;
                 }
                 let min_bytes = start_bit.div_ceil(8).max(1);
                 let raw_bytes = if unmapped.len() == iface.data_elements.len() {

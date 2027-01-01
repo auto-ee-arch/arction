@@ -252,6 +252,10 @@ fn manifest_schema() -> Value {
         }
     });
 
+    let v2_only: serde_json::Map<_, _> = crate::validator::V2_ONLY_RULES
+        .iter()
+        .map(|&name| (name.to_owned(), json!(false)))
+        .collect();
     let mut rules_properties = serde_json::Map::new();
     for rule in CONFIGURABLE_RULES {
         rules_properties.insert(
@@ -272,6 +276,13 @@ fn manifest_schema() -> Value {
         "type": "object",
         "additionalProperties": false,
         "required": ["schema_version"],
+        "if": { "properties": { "schema_version": { "const": 1 } } },
+        "then": {
+            "properties": {
+                "rules": { "type": "object", "properties": v2_only },
+                "budgets": { "type": "object", "properties": { "reprogramming": false } }
+            }
+        },
         "properties": {
             "schema_version": {
                 "type": "integer",

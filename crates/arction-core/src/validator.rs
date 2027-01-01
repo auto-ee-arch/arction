@@ -11,6 +11,14 @@ use crate::ownership::{OwnerResolutionIssue, OwnerResolver};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MANIFEST_FILENAME: &str = "arction.yaml";
+pub(crate) const V2_ONLY_RULES: &[&str] = &[
+    "unpacked_interface",
+    "partially_packed",
+    "udp_fragmentation",
+    "reprogramming_budget_warning",
+    "reprogramming_budget_exceeded",
+];
+
 pub const CONFIGURABLE_RULES: &[&str] = &[
     "unowned_element",
     "domain_missing_default_owner",
@@ -236,14 +244,19 @@ fn validate_manifest(project: &LoadedProject, problems: &mut Vec<Problem>) {
         }
     }
 
+    let supported: Vec<_> = CONFIGURABLE_RULES
+        .iter()
+        .copied()
+        .filter(|rule| project.manifest.supports_v2_packing() || !V2_ONLY_RULES.contains(rule))
+        .collect();
     for rule_name in project.manifest.rules.keys() {
-        if !CONFIGURABLE_RULES.contains(&rule_name.as_str()) {
+        if !supported.contains(&rule_name.as_str()) {
             problems.push(Problem {
                 code: "unknown_rule_code".to_string(),
                 severity: Severity::Error,
                 message: format!(
                     "unknown or non-configurable rule '{rule_name}' in {MANIFEST_FILENAME} (supported: {})",
-                    CONFIGURABLE_RULES.join(", ")
+                    supported.join(", ")
                 ),
                 file: Some(MANIFEST_FILENAME.to_string()),
                 line: None,

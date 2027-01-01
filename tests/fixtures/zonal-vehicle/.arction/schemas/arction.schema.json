@@ -93,6 +93,13 @@
     }
   },
   "description": "Root manifest configuring an Arction Architecture Project, layer globs, PowerModes, Budget thresholds, and rule severities.",
+  "if": {
+    "properties": {
+      "schema_version": {
+        "const": 1
+      }
+    }
+  },
   "properties": {
     "budgets": {
       "additionalProperties": false,
@@ -400,6 +407,26 @@
   "required": [
     "schema_version"
   ],
+  "then": {
+    "properties": {
+      "budgets": {
+        "properties": {
+          "reprogramming": false
+        },
+        "type": "object"
+      },
+      "rules": {
+        "properties": {
+          "partially_packed": false,
+          "reprogramming_budget_exceeded": false,
+          "reprogramming_budget_warning": false,
+          "udp_fragmentation": false,
+          "unpacked_interface": false
+        },
+        "type": "object"
+      }
+    }
+  },
   "title": "Arction Project Manifest (arction.yaml)",
   "type": "object"
 }

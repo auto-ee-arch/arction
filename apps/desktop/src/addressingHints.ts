@@ -3,6 +3,7 @@ import {
   isMulticastIp,
   parseCidr,
   parseIp,
+  resolveEffectiveSocketVlan,
   type PagesModelBundle,
   type SocketProtocol,
 } from "@arction/ui";
@@ -34,35 +35,7 @@ export function resolveVlanNetwork(
   return undefined;
 }
 
-export function resolveEffectiveSocketVlan(
-  bundle: PagesModelBundle,
-  explicitVlan: number | undefined,
-  pduIds: string[],
-): number | undefined {
-  if (explicitVlan != null) return explicitVlan;
-  const pduById = new Map((bundle.model.pdus ?? []).map((p) => [p.id, p]));
-  const ifaceById = new Map(bundle.model.interfaces.map((i) => [i.id, i]));
-  const elementToIface = new Map(
-    bundle.model.interfaces.flatMap((i) =>
-      (i.data_elements ?? []).map((de) => [de.id, i] as const),
-    ),
-  );
-  const vlans = new Set<number>();
-  for (const pduId of pduIds) {
-    const pdu = pduById.get(pduId);
-    for (const m of pdu?.mappings ?? []) {
-      const iface = m.element
-        ? elementToIface.get(m.element)
-        : m.interface
-          ? ifaceById.get(m.interface)
-          : undefined;
-      if (iface?.vlan_id != null) {
-        vlans.add(iface.vlan_id);
-      }
-    }
-  }
-  return vlans.size === 1 ? [...vlans][0] : undefined;
-}
+export { resolveEffectiveSocketVlan };
 
 export function collectAddressingIndex(
   bundle: PagesModelBundle,
@@ -116,7 +89,7 @@ export function collectAddressingIndex(
   for (const sb of bundle.model.service_bindings ?? []) {
     if (excludeEntityId && sb.id === excludeEntityId) continue;
     const sbIface = bundle.model.interfaces.find((i) => i.id === sb.interface);
-    const sbVlan = sb.vlan_id ?? sbIface?.vlan_id;
+    const sbVlan = sb.vlan_id ?? sbIface?.vlan_id ?? bundle.budgets.network.routes[sb.interface]?.vlan_id;
     const sbNet =
       resolveVlanNetwork(bundle, sb.network ?? undefined, sbVlan)?.id ?? sb.network ?? undefined;
     recordEndpoint(

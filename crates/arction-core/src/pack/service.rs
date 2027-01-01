@@ -21,6 +21,30 @@ impl Planner<'_> {
         if remote_consumer_nodes.is_empty() {
             return;
         }
+        let topo = SocketTopologyContext {
+            links: &self.links_by_id,
+            bindings: &self.port_networks,
+            eth_links: &self.eth_links,
+            wires: None,
+        };
+        if !topo.service_reachable(
+            route,
+            eth_net,
+            producer_node,
+            remote_consumer_nodes.iter().copied(),
+        ) {
+            let reason = format!(
+                "Service '{}' needs an Ethernet path to every consumer",
+                iface.id
+            );
+            self.draft.conflict_messages.push(reason.clone());
+            self.draft.skipped.push(SkippedPackInterface {
+                interface_id: iface.id.clone(),
+                name: iface.name.clone(),
+                reason,
+            });
+            return;
+        }
         let Some((service_id, instance_id)) = self.allocator.alloc_someip_service_id() else {
             self.draft.conflict_messages.push(format!(
                 "no free SOME/IP (service_id, instance_id) pairs remaining for '{}'",

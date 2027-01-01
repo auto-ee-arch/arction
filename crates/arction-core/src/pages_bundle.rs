@@ -152,10 +152,19 @@ pub struct BundleModel {
     pub diagnostic_routes: Vec<BundleOwnedEntity<DiagnosticRoute>>,
 }
 
+/// Trace nodes include nested elements that are not independently editable entities.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TraceKind {
+    DataElement,
+    #[serde(untagged)]
+    Entity(EntityKind),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct TraceabilityEntry {
     pub entity_id: String,
-    pub kind: EntityKind,
+    pub kind: TraceKind,
     pub layer: EntityLayer,
     pub upstream: Vec<String>,
     pub downstream: Vec<String>,
@@ -1035,7 +1044,7 @@ fn build_bundle_model(
 }
 
 struct TraceBuilder {
-    kinds: BTreeMap<String, (EntityKind, EntityLayer)>,
+    kinds: BTreeMap<String, (TraceKind, EntityLayer)>,
     upstream: BTreeMap<String, BTreeSet<String>>,
     downstream: BTreeMap<String, BTreeSet<String>>,
     related: BTreeMap<String, BTreeSet<String>>,
@@ -1054,7 +1063,7 @@ impl TraceBuilder {
     fn register(&mut self, id: &str, kind: EntityKind) {
         self.kinds
             .entry(id.to_string())
-            .or_insert((kind, kind.layer()));
+            .or_insert((TraceKind::Entity(kind), kind.layer()));
     }
 
     fn add_directed(&mut self, upstream_id: &str, downstream_id: &str) {
@@ -1224,23 +1233,9 @@ fn derive_socket_carrier_networks(
                     None
                 }
             });
-            if let Some(vid) = effective_vlan {
-                let matches: Vec<&str> = project
-                    .networks
-                    .iter()
-                    .filter(|n| {
-                        n.item.is_ethernet()
-                            && n.item
-                                .ethernet
-                                .as_ref()
-                                .is_some_and(|eth| eth.vlans.iter().any(|v| v.id == vid))
-                    })
-                    .map(|n| n.item.id.as_str())
-                    .collect();
-                if matches.len() == 1 {
-                    carrier_nets.insert(matches[0]);
-                }
-            }
+            carrier_nets.extend(
+                effective_vlan.and_then(|vid| project.unique_ethernet_network_for_vlan(vid)),
+            );
         }
         out.insert(
             sc.item.id.clone(),
@@ -1263,6 +1258,12 @@ fn build_traceability_index(
     }
     for s in &project.interfaces {
         tb.register(&s.item.id, EntityKind::Interface);
+        for element in &s.item.data_elements {
+            tb.kinds
+                .entry(element.id.clone())
+                .or_insert((TraceKind::DataElement, EntityLayer::Logical));
+            tb.add_directed(&element.id, &s.item.id);
+        }
     }
     for s in &project.nodes {
         tb.register(&s.item.id, EntityKind::Node);
@@ -1290,13 +1291,16 @@ fn build_traceability_index(
     }
 
     // Bottom-up communication carrier dependencies (ADR 0016):
-    // Network -> ScheduleTable -> Frame / SocketConnection -> PDU -> Interface
+    // Network -> ScheduleTable -> Frame / SocketConnection -> PDU -> [DataElement ->] Interface
     let signals = project.signal_index();
     for pdu in &project.pdus {
         tb.register(&pdu.item.id, EntityKind::Pdu);
         for mapping in &pdu.item.mappings {
             if let Some(target) = signals.resolve(mapping) {
-                tb.add_directed(&pdu.item.id, &target.signal.id);
+                tb.add_directed(
+                    &pdu.item.id,
+                    mapping.element.as_ref().unwrap_or(&target.signal.id),
+                );
             }
         }
     }
@@ -1323,42 +1327,30 @@ fn build_traceability_index(
         .filter(|n| n.item.is_ethernet())
         .map(|n| n.item.id.as_str())
         .collect();
-    let resolve_ethernet_carriers =
-        |explicit_net: Option<&str>, iface_ids: &[&str], effective_vlan: Option<u16>| -> Vec<String> {
-            if let Some(net_id) = explicit_net {
-                return vec![net_id.to_string()];
-            }
-            let mut carrier_nets = BTreeSet::new();
-            for &iface_id in iface_ids {
-                if let Some(route) = budgets.network.routes.get(iface_id) {
-                    for net_id in &route.traversed_networks {
-                        if eth_nets.contains(net_id.as_str()) {
-                            carrier_nets.insert(net_id.as_str());
-                        }
+    let resolve_ethernet_carriers = |explicit_net: Option<&str>,
+                                     iface_ids: &[&str],
+                                     effective_vlan: Option<u16>|
+     -> Vec<String> {
+        if let Some(net_id) = explicit_net {
+            return vec![net_id.to_string()];
+        }
+        let mut carrier_nets = BTreeSet::new();
+        for &iface_id in iface_ids {
+            if let Some(route) = budgets.network.routes.get(iface_id) {
+                for net_id in &route.traversed_networks {
+                    if eth_nets.contains(net_id.as_str()) {
+                        carrier_nets.insert(net_id.as_str());
                     }
                 }
             }
-            if carrier_nets.is_empty() {
-                if let Some(vid) = effective_vlan {
-                    let matches: Vec<&str> = project
-                        .networks
-                        .iter()
-                        .filter(|n| {
-                            n.item.is_ethernet()
-                                && n.item
-                                    .ethernet
-                                    .as_ref()
-                                    .is_some_and(|eth| eth.vlans.iter().any(|v| v.id == vid))
-                        })
-                        .map(|n| n.item.id.as_str())
-                        .collect();
-                    if matches.len() == 1 {
-                        carrier_nets.insert(matches[0]);
-                    }
-                }
-            }
-            carrier_nets.into_iter().map(str::to_string).collect()
-        };
+        }
+        if carrier_nets.is_empty() {
+            carrier_nets.extend(
+                effective_vlan.and_then(|vid| project.unique_ethernet_network_for_vlan(vid)),
+            );
+        }
+        carrier_nets.into_iter().map(str::to_string).collect()
+    };
 
     for sc in &project.socket_connections {
         tb.register(&sc.item.id, EntityKind::SocketConnection);

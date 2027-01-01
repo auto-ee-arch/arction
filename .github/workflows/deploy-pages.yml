@@ -67,7 +67,12 @@ jobs:
             fetch_tags="true"
           fi
 
+          compare_auto="false"
+          if [[ "$compare_lower" == "auto" ]]; then
+            compare_auto="true"
+          fi
           {
+            echo "compare_auto=${compare_auto}"
             echo "compare_disabled=${compare_disabled}"
             echo "fetch_depth=${fetch_depth}"
             echo "fetch_tags=${fetch_tags}"
@@ -236,6 +241,8 @@ jobs:
           ARCTION_CLI: ${{ steps.download-artifacts.outputs.cli_path }}
           ARCTION_UI_BUNDLE: ${{ steps.download-artifacts.outputs.ui_bundle_path }}
           ARCTION_PROJECT_PATH: ${{ inputs.project_path }}
+          ARCTION_COMPARE_DISABLED: ${{ steps.resolve-compare.outputs.compare_disabled }}
+          ARCTION_COMPARE_AUTO: ${{ steps.resolve-compare.outputs.compare_auto }}
           ARCTION_COMPARE: ${{ inputs.compare }}
         run: |
           set -euo pipefail
@@ -246,10 +253,6 @@ jobs:
           mkdir -p "$site_dir"
 
           project_path="${ARCTION_PROJECT_PATH:-.}"
-          compare_raw="${ARCTION_COMPARE-auto}"
-          compare_raw="${compare_raw%$'\r'}"
-          compare_trimmed="$(printf '%s' "$compare_raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-          compare_lower="$(LC_ALL=C printf '%s' "$compare_trimmed" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
           compare_limit="${ARCTION_COMPARE_LIMIT:-5}"
 
           compare_refs=()
@@ -267,9 +270,9 @@ jobs:
             compare_refs+=("$candidate")
           }
 
-          if [[ -z "$compare_lower" || "$compare_lower" == "none" || "$compare_lower" == "false" || "$compare_lower" == "off" || "$compare_lower" == "0" ]]; then
+          if [[ "$ARCTION_COMPARE_DISABLED" == "true" ]]; then
             :
-          elif [[ "$compare_lower" == "auto" ]]; then
+          elif [[ "$ARCTION_COMPARE_AUTO" == "true" ]]; then
             if git --no-optional-locks -C "$project_path" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
               head_oid="$(git --no-optional-locks -C "$project_path" rev-parse --verify --quiet HEAD^{commit} 2>/dev/null || true)"
               rel_prefix="$(git --no-optional-locks -C "$project_path" rev-parse --show-prefix 2>/dev/null || true)"
@@ -291,7 +294,7 @@ jobs:
               done < <(git --no-optional-locks -C "$project_path" tag --sort=-v:refname --sort=-creatordate 2>/dev/null || true)
             fi
           else
-            normalized_refs="$(printf '%s' "$compare_trimmed" | tr ',\r\n\t' '    ')"
+            normalized_refs="$(printf '%s' "$ARCTION_COMPARE" | tr ',\r\n\t' '    ')"
             read -r -a raw_tokens <<< "$normalized_refs"
             head_oid="$(git --no-optional-locks -C "$project_path" rev-parse --verify --quiet HEAD^{commit} 2>/dev/null || true)"
             for token in "${raw_tokens[@]}"; do

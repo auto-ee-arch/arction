@@ -1885,3 +1885,57 @@ socket_connections:
         "sock-seg-b upstream must only contain net-eth-b"
     );
 }
+
+#[test]
+fn repeated_mapping_has_distinct_dbc_signal_names_within_frame() {
+    let dir = create_full_v2_fixture();
+    let path = dir.path().join("communication/matrix.yaml");
+    let source = fs::read_to_string(&path).unwrap();
+    let mapping = "      - {element: de-radar-dist, start_bit: 0, byte_order: little_endian}";
+    fs::write(
+        path,
+        source.replace(
+            mapping,
+            &format!("{mapping}\n{}", mapping.replace(": 0", ": 32")),
+        ),
+    )
+    .unwrap();
+    let dbc = export_communication_matrix(
+        dir.path(),
+        MatrixExportFormat::Dbc,
+        &MatrixExportOptions {
+            network: Some("net-canfd".into()),
+        },
+    )
+    .unwrap();
+    let dbc = String::from_utf8(dbc).unwrap();
+    assert!(dbc.contains("SG_ de_radar_dist : 0|"), "{dbc}");
+    assert!(dbc.contains("SG_ de_radar_dist_2 : 32|"), "{dbc}");
+}
+
+#[test]
+fn matrix_uses_inherited_vlans_for_socket_and_service_rows() {
+    let dir = create_full_v2_fixture();
+    let path = dir.path().join("communication/matrix.yaml");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(
+        path,
+        source
+            .replace("    vlan_id: 10\n", "")
+            .replace("    vlan_id: 20\n", ""),
+    )
+    .unwrap();
+    let matrix = derive_communication_matrix(dir.path(), &Default::default()).unwrap();
+    assert!(matrix
+        .socket_rows
+        .iter()
+        .all(|row| row.vlan.starts_with("VLAN 10")));
+    assert!(matrix
+        .someip_rows
+        .iter()
+        .all(|row| row.vlan.starts_with("VLAN 20")));
+    assert!(matrix
+        .dds_rows
+        .iter()
+        .all(|row| row.vlan.starts_with("VLAN 10")));
+}

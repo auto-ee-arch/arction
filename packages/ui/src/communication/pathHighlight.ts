@@ -346,10 +346,10 @@ export function communicationPathHighlight(
         }, new Set<string>())
       : null;
 
-    const linkMatches = (link: LinkEntity): boolean => {
+    const linkMatches = (link: LinkEntity, onRoute = false): boolean => {
       if (!isEthernetLink(link)) return false;
       const effNet = effectiveLinkNetwork(link, portNetworkByNodePort);
-      if (networkId && effNet !== networkId) {
+      if (networkId && effNet !== networkId && !(onRoute && !effNet)) {
         return false;
       }
       return true;
@@ -374,7 +374,7 @@ export function communicationPathHighlight(
         const routeEthLinks = new Set<string>();
         for (const linkId of route.traversed_links) {
           const link = linkById.get(linkId);
-          if (link && linkMatches(link)) {
+          if (link && linkMatches(link, true)) {
             routeEthLinks.add(linkId);
           }
         }

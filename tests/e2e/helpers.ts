@@ -9,6 +9,9 @@ import { onTestFinished } from "vitest";
 export const workspaceRoot = path.resolve(import.meta.dirname, "../..");
 const fixtures = path.join(workspaceRoot, "tests/fixtures");
 export const fixtureRoot = path.join(fixtures, "minimal-project");
+const siblingExample = path.resolve(workspaceRoot, "../ee-arch-example3");
+export const example3Dir = process.env.ARCTION_EXAMPLE3_DIR ??
+  (fs.existsSync(path.join(siblingExample, "arction.yaml")) ? siblingExample : undefined);
 export const zonalVehicle = path.join(fixtures, "zonal-vehicle");
 export const cliBinary = path.join(
   workspaceRoot,

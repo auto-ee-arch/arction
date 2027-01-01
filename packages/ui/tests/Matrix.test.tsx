@@ -372,16 +372,17 @@ it("clears a stale Matrix Network filter when selecting a SocketConnection that 
       name: "Cam PDU",
       length_kind: "fixed",
       length_bytes: 100,
-      mappings: [{ interface: "if-radar-objects", start_bit: 0, byte_order: "little_endian" }],
+      mappings: [{ interface: "if-objects", start_bit: 0, byte_order: "little_endian" }],
       source_file: "communication/sockets.yaml",
       source_span: { start_line: 1, end_line: 2 },
     },
   ];
-  bundle.budgets.network.routes["if-radar-objects"] = {
-    interface_id: "if-radar-objects",
+  bundle.budgets.network.routes["if-objects"] = {
+    interface_id: "if-objects",
     avg_mbps: 1,
     peak_mbps: 1,
     kind: "inferred",
+    vlan_id: 10,
     traversed_networks: ["net-eth-1"],
     traversed_links: [],
   };
@@ -390,7 +391,6 @@ it("clears a stale Matrix Network filter when selecting a SocketConnection that 
       id: "sock-no-net",
       name: "Omitted Network UDP",
       protocol: "udp",
-      vlan_id: 10,
       pdus: ["pdu-cam"],
       provider: { node: "node-zcu-front", ip: "10.10.0.20", l4_port: "dynamic" },
       consumers: [{ node: "node-ccu", ip: "10.10.0.10", l4_port: 5000 }],
@@ -412,7 +412,7 @@ it("clears a stale Matrix Network filter when selecting a SocketConnection that 
   render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
   fireEvent.click(screen.getByRole("tab", { name: "Socket (UDP/TCP)" }));
   const table = screen.getByRole("table", { name: "SocketConnections" });
-  expect(within(table).getByRole("row", { name: /Omitted Network UDP/ })).toBeTruthy();
+  expect(within(table).getByRole("row", { name: /Omitted Network UDP/ }).textContent).toContain("VLAN 10");
 
   fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "net-eth-2" } });
   expect(within(table).queryByRole("row", { name: /Omitted Network UDP/ })).toBeNull();
@@ -753,8 +753,10 @@ it("renders the Diagnostics tab with DoIP, CAN-TP derived rows, UDS summary, res
   expect(within(canTable).getByRole("row", { name: /0x7DF/ }).textContent).toContain("Functional Request");
   expect(within(canTable).getByRole("row", { name: /0x718/ }).textContent).toContain("Response");
 
+  expect(nodesTable.textContent).toContain("Initiator (2 targets)");
   // Network filter narrows down to CAN-FD bus
   fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "net-canfd-front" } });
+  expect(nodesTable.textContent).toContain("Initiator (1 target)");
   expect(within(nodesTable).queryByRole("row", { name: /Central Compute Unit/ })).toBeNull();
   expect(within(nodesTable).getByRole("row", { name: /Front Radar ECU/ })).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "" } });

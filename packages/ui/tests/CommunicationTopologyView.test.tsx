@@ -1750,3 +1750,14 @@ it("marks Core-rejected FRER replicas as Unresolved without styling their links 
   expect(legend.textContent).not.toContain("Shared ·");
   expect(screen.getByTestId("rf-node-node-a").textContent).not.toContain("Shared");
 });
+
+it("keeps an independent Ethernet hop on the resolved socket path", () => {
+  const bundle = multiSegmentCommVehicle();
+  const link = bundle.model.links.find(l => l.id === "link-zcu-eth")!;
+  delete link.network;
+  delete link.from_port;
+  delete link.to_port;
+  link.ethernet = { allowed_vlans: [10] };
+  const path = communicationPathHighlight(bundle, "sock-front-telemetry");
+  expect([...path!.links].sort()).toEqual(["link-ccu-eth", "link-zcu-eth"]);
+});

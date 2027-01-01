@@ -12,7 +12,7 @@ import {
   formatMemberBandwidth,
   formatServiceEndpointText,
 } from "./communication/serviceFormat";
-import { boundNetwork, formatVlanWithSubnet, vlanLabel } from "./vlan";
+import { boundNetwork, carrierVlanLabel, formatVlanWithSubnet, vlanLabel } from "./vlan";
 import { resolveEntityOwner, resolveServiceBindingDomain, resolveSocketDomain } from "./search";
 import {
   getProblemStatus,
@@ -179,22 +179,16 @@ function resolveInspectedEntity(
 
   const serviceBinding = bundle.model.service_bindings?.find((s) => s.id === entityId);
   if (serviceBinding) {
-    const net = serviceBinding.network
-      ? bundle.model.networks.find((n) => n.id === serviceBinding.network)
-      : undefined;
-    const vlan =
-      serviceBinding.vlan_id != null
-        ? net?.ethernet?.vlans.find((v) => v.id === serviceBinding.vlan_id)
-        : undefined;
+    const vlan = carrierVlanLabel(bundle, serviceBinding);
     const details: InspectedEntityInfo["details"] = [
       { label: "Protocol", value: serviceBinding.protocol === "someip" ? "SOME/IP" : "DDS" },
       { label: "Service Interface", value: serviceBinding.interface },
     ];
     if (serviceBinding.network) details.push({ label: "Network", value: serviceBinding.network });
-    if (serviceBinding.vlan_id != null) {
+    if (vlan) {
       details.push({
         label: "VLAN",
-        value: formatVlanWithSubnet(vlan, serviceBinding.vlan_id),
+        value: vlan,
       });
     }
     if (serviceBinding.priority != null) {
@@ -290,18 +284,15 @@ function resolveInspectedEntity(
   }
   const socket = bundle.model.socket_connections?.find(s => s.id === entityId);
   if (socket) {
-    const net = socket.network ? bundle.model.networks.find(n => n.id === socket.network) : undefined;
-    const vlan = socket.vlan_id != null
-      ? net?.ethernet?.vlans.find(v => v.id === socket.vlan_id)
-      : undefined;
+    const vlan = carrierVlanLabel(bundle, socket);
     const details: InspectedEntityInfo["details"] = [
       { label: "Protocol", value: socket.protocol.toUpperCase() },
     ];
     if (socket.network) details.push({ label: "Network", value: socket.network });
-    if (socket.vlan_id != null) {
+    if (vlan) {
       details.push({
         label: "VLAN",
-        value: formatVlanWithSubnet(vlan, socket.vlan_id),
+        value: vlan,
       });
     }
     if (socket.priority != null) details.push({ label: "Priority (PCP)", value: String(socket.priority) });

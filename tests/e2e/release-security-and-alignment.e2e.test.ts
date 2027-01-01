@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildCli,
+  example3Dir,
   zonalVehicle,
   stageReleaseFixture,
   workspaceRoot,
@@ -582,6 +583,15 @@ describe("cross-workflow pinned version alignment and README hygiene", () => {
       { cwd: workspaceRoot, encoding: "utf-8" },
     );
     expect(schemaCheck.status, schemaCheck.stderr).toBe(0);
+  });
+
+  it.skipIf(!example3Dir)("keeps example3 schemas aligned with the CLI", () => {
+    const schemas = path.join(example3Dir!, ".arction/schemas");
+    const result = spawnSync(buildCli(), ["export-schema", "--check", "--out-dir", schemas], {
+      cwd: workspaceRoot,
+      encoding: "utf-8",
+    });
+    expect(result.status, result.stderr).toBe(0);
   });
 
   it("validates missing flag values before shift 2 across all release scripts", () => {

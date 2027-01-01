@@ -661,7 +661,11 @@ fn inspector_can_trace_a_gateway_pdu_to_both_segments_and_its_schedule() {
         bundle.traceability["motion-data"].upstream,
         ["motion-can", "motion-lin"]
     );
-    assert_eq!(bundle.traceability["motion-data"].downstream, ["speed"]);
+    assert_eq!(bundle.traceability["motion-data"].downstream, ["velocity"]);
+    let element = &bundle.traceability["velocity"];
+    assert_eq!(serde_json::to_value(element.kind).unwrap(), "data_element");
+    assert_eq!(element.upstream, ["motion-data"]);
+    assert_eq!(element.downstream, ["speed"]);
     assert_eq!(
         bundle.traceability["motion-lin"].upstream,
         ["doors", "poll"]

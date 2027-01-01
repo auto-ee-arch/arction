@@ -174,12 +174,13 @@ pub(super) fn dbc(
             writeln!(attrs, "BA_ \"VFrameFormat\" BO_ {id} {format};").unwrap();
             writeln!(attrs, "BA_ \"CANFD_BRS\" BO_ {id} {};", u8::from(r.brs)).unwrap();
         }
+        let mut frame_signals = BTreeSet::new();
         for row in frame {
             let s = &row.signal;
             let (Some(start), Some(len)) = (s.start_bit, s.length_bits) else {
                 continue;
             };
-            let signal = names.get(&s.element_or_interface_id);
+            let signal = allocate(&mut frame_signals, &names.get(&s.element_or_interface_id));
             let receivers = if row.bus_receivers.is_empty() {
                 "Vector__XXX".to_owned()
             } else {

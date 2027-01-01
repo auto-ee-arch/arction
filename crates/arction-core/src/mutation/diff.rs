@@ -14,7 +14,7 @@ pub(super) enum DiffOp {
     NestedSeqIncremental {
         seq_path: Vec<String>,
         delete_indices_desc: Vec<usize>,
-        item_field_edits: Vec<(usize, Vec<String>, Option<Value>)>,
+        item_field_edits: Vec<(usize, DiffOp)>,
         append_items: Vec<Value>,
         fallback_value: Value,
     },
@@ -141,14 +141,38 @@ pub(super) fn apply_diff_ops(
                 }
 
                 if ok {
-                    for (nested_index, sub_path, value) in item_field_edits {
+                    for (nested_index, edit) in item_field_edits {
+                        if matches!(edit, DiffOp::NestedSeqIncremental { .. }) {
+                            if let (Some(section), Some(range)) = (
+                                seq_path.last(),
+                                crate::yaml_edit::nested_sequence_range(
+                                    &candidate,
+                                    section_key,
+                                    item_index,
+                                    &seq_path,
+                                ),
+                            ) {
+                                let mut block = candidate[range.clone()].to_owned();
+                                apply_diff_ops(&mut block, section, nested_index, [edit])?;
+                                candidate.replace_range(range, &block);
+                                continue;
+                            }
+                        }
+                        let (path, value) = match edit {
+                            DiffOp::TopLevel { path, value } => (path, value),
+                            DiffOp::NestedSeqIncremental {
+                                seq_path,
+                                fallback_value,
+                                ..
+                            } => (seq_path, Some(fallback_value)),
+                        };
                         match apply_nested_seq_item_field_edit(
                             &candidate,
                             section_key,
                             item_index,
                             &seq_path,
                             nested_index,
-                            &sub_path,
+                            &path,
                             value.as_ref(),
                         ) {
                             Ok(updated) => candidate = updated,
@@ -393,20 +417,7 @@ pub(super) fn plan_incremental_sequence_diff(
             if let (Value::Mapping(oim), Value::Mapping(nim)) = (oi, ni) {
                 let mut nested_ops = Vec::new();
                 collect_mapping_diff_ops(oim, nim, Vec::new(), &mut nested_ops);
-                for n_op in nested_ops {
-                    match n_op {
-                        DiffOp::TopLevel { path, value } => {
-                            item_field_edits.push((post_delete_idx, path, value));
-                        }
-                        DiffOp::NestedSeqIncremental {
-                            seq_path,
-                            fallback_value,
-                            ..
-                        } => {
-                            item_field_edits.push((post_delete_idx, seq_path, Some(fallback_value)));
-                        }
-                    }
-                }
+                item_field_edits.extend(nested_ops.into_iter().map(|op| (post_delete_idx, op)));
             }
         }
 

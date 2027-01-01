@@ -203,6 +203,10 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
         }),
       ).toBe(true);
       expect(validators["arction.schema.json"]({ schema_version: 2, rules: { udp_fragmentation: "error" } })).toBe(true);
+      const manifest = validators["arction.schema.json"];
+      expect(manifest({ schema_version: 1, rules: { unpacked_interface: "off" } })).toBe(false);
+      expect(manifest({ schema_version: 1, budgets: { reprogramming: {} } })).toBe(false);
+      expect(manifest({ schema_version: 1, rules: { unowned_element: "off" } })).toBe(true);
       for (const invalid of [{...lin, frame_id: 64}, {...lin, can_id: 5}, {...can, length_bytes: 9}, {...can, fd: false}]) {
         expect(communication({frames: [invalid]})).toBe(false);
       }

@@ -346,8 +346,6 @@ fn resolve_vlan_subnet<'a>(
 
 type NodeVlanKey<'a> = (&'a str, Option<&'a str>, Option<u16>);
 type NodeVlanIpMap<'a> = BTreeMap<NodeVlanKey<'a>, (Ipv4Addr, &'a str)>;
-type StaticVlanScope<'a> = (Option<&'a str>, Option<u16>);
-type RouteNodeVlanIpMap<'a> = BTreeMap<NodeVlanKey<'a>, (Ipv4Addr, &'a str, StaticVlanScope<'a>)>;
 
 pub fn validate_static(
     project: &LoadedProject,
@@ -355,19 +353,18 @@ pub fn validate_static(
     problems: &mut Vec<Problem>,
 ) {
     let node_ids: BTreeSet<&str> = project.nodes.iter().map(|n| n.item.id.as_str()).collect();
-    let mut node_vlan_ip: NodeVlanIpMap<'_> = BTreeMap::new();
     let mut provider_tuples: BTreeMap<(Ipv4Addr, u16, SocketProtocol), &str> = BTreeMap::new();
 
     for subject in subjects {
-        let (resolved_net, subnet) = match resolve_vlan_subnet(project, subject.network, subject.vlan_id) {
-            VlanResolution::Resolved(net, cidr) => (net, cidr),
+        let subnet = match resolve_vlan_subnet(project, subject.network, subject.vlan_id) {
+            VlanResolution::Resolved(_, cidr) => cidr,
             VlanResolution::UndeclaredVlan(vid, net_id) => {
                 let message = match net_id {
                     Some(net) => format!("VLAN {vid} is not declared on Ethernet Network '{net}'"),
                     None => format!("VLAN {vid} is not declared on any Ethernet Network"),
                 };
                 push_error(problems, subject, "undeclared_vlan", message);
-                (net_id, None)
+                None
             }
             VlanResolution::AmbiguousNetwork(vid, nets) => {
                 push_error(
@@ -379,7 +376,7 @@ pub fn validate_static(
                         nets.join(", ")
                     ),
                 );
-                (None, None)
+                None
             }
         };
 
@@ -453,27 +450,6 @@ pub fn validate_static(
                                 cidr.prefix_len
                             ),
                         );
-                    }
-                }
-                if node_ids.contains(ep.node) {
-                    let key = (ep.node, resolved_net, subject.vlan_id);
-                    if let Some(&(existing_ip, first_entity)) = node_vlan_ip.get(&key) {
-                        if existing_ip != ip {
-                            let vlan_desc = subject
-                                .vlan_id
-                                .map_or_else(|| "default VLAN".to_string(), |v| format!("VLAN {v}"));
-                            push_error(
-                                problems,
-                                subject,
-                                "node_vlan_ip_conflict",
-                                format!(
-                                    "Node '{}' declares conflicting unicast IP '{ip}' in {vlan_desc} (already uses '{existing_ip}' in '{first_entity}')",
-                                    ep.node
-                                ),
-                            );
-                        }
-                    } else {
-                        node_vlan_ip.insert(key, (ip, subject.entity_id));
                     }
                 }
             }
@@ -566,7 +542,7 @@ pub(crate) fn validate_routes(
         route_nodes_by_iface.insert(iface_id.as_str(), nodes);
     }
 
-    let mut route_node_vlan_ip: RouteNodeVlanIpMap<'_> = BTreeMap::new();
+    let mut route_node_vlan_ip: NodeVlanIpMap<'_> = BTreeMap::new();
 
     for subject in subjects {
         let (static_net, static_subnet) =
@@ -643,10 +619,8 @@ pub(crate) fn validate_routes(
                 }
                 if node_ids.contains(ep.node) {
                     let key = (ep.node, eff_net, eff_vlan);
-                    if let Some(&(existing_ip, first_entity, first_static_scope)) =
-                        route_node_vlan_ip.get(&key)
-                    {
-                        if existing_ip != ip && first_static_scope != static_scope {
+                    if let Some(&(existing_ip, first_entity)) = route_node_vlan_ip.get(&key) {
+                        if existing_ip != ip {
                             let vlan_desc = eff_vlan
                                 .map_or_else(|| "default VLAN".to_string(), |v| format!("VLAN {v}"));
                             push_error(
@@ -660,7 +634,7 @@ pub(crate) fn validate_routes(
                             );
                         }
                     } else {
-                        route_node_vlan_ip.insert(key, (ip, subject.entity_id, static_scope));
+                        route_node_vlan_ip.insert(key, (ip, subject.entity_id));
                     }
                 }
             }

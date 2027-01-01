@@ -84,7 +84,7 @@ pub use pages_bundle::{
     assemble_pages_site, assemble_pages_site_with_options, build_pages_bundle,
     resolve_model_json_path, write_pages_bundle, write_pages_bundle_with_options, BuildPagesError,
     BuildPagesOptions, BundleGovernanceEntity, BundleModel, BundleOwnedEntity, ComparisonManifest,
-    ComparisonPairSummary, MatrixExportAssets, PagesModelBundle, TraceabilityEntry,
+    ComparisonPairSummary, MatrixExportAssets, PagesModelBundle, TraceKind, TraceabilityEntry,
     COMPARISON_MANIFEST_VERSION, DEFAULT_COMPARISONS_DIR, DEFAULT_MATRIX_EXPORTS_DIR,
     PAGES_BUNDLE_VERSION,
 };

@@ -50,6 +50,8 @@ function addScopedFieldMatches(
     ["PowerChannels", "PowerChannel", m.power_channels],
     ["Allocations", "Allocation", m.function_allocations],
     ["PDUs", "PDU", m.pdus ?? []],
+    ["Frames", "Frame", m.frames ?? []],
+    ["ScheduleTables", "ScheduleTable", m.schedule_tables ?? []],
     ["SocketConnections", "SocketConnection", m.socket_connections ?? []],
     ["ServiceBindings", "ServiceBinding", m.service_bindings ?? []],
     ["InterfaceRoutes", "InterfaceRoute", m.interface_routes],

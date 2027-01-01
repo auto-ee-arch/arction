@@ -2084,7 +2084,7 @@ interfaces: [{id: sig, name: Sig, kind: signal, producer: f, consumers: [g], ban
     );
     for (cap, expected) in [
         (0.0192, "1.92 / 19.2 kbps (10.0%)"),
-        (1000.0, "0.00000192 / 1"),
+        (1000.0, "1.92 kbps / 1 Gbps"),
     ] {
         write_file(root, "physical/networks/a.yaml", &format!("links: [{{id: cable, name: Cable, from_node: a, to_node: b, max_bandwidth_mbps: {cap}}}]"));
         let out = run_arction_cli(&["check", root.to_str().unwrap()]);

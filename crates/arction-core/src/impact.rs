@@ -1377,22 +1377,25 @@ fn format_power_delta_summary(deltas: &[&PowerBudgetDelta]) -> String {
             } else if current_changed {
                 let before = d
                     .before_current_a
-                    .map(|v| format!("{v:.3} A"))
+                    .map(crate::power_budget::format_current)
                     .unwrap_or_else(|| "none".to_string());
                 let after = d
                     .after_current_a
-                    .map(|v| format!("{v:.3} A"))
+                    .map(crate::power_budget::format_current)
                     .unwrap_or_else(|| "none".to_string());
                 let delta_suffix = d
                     .delta_current_a
-                    .map(|v| format!(" ({v:+.3} A)"))
+                    .map(|v| {
+                        let sign = if v >= 0.0 { "+" } else { "" };
+                        format!(" ({sign}{})", crate::power_budget::format_current(v))
+                    })
                     .unwrap_or_default();
                 mode_parts.push(format!("{before} -> {after}{delta_suffix}"));
             } else if power_changed {
                 let before = d.before_power_w.unwrap_or(0.0);
                 let after = d.after_power_w.unwrap_or(0.0);
                 mode_parts.push(format!(
-                    "{before:.3} -> {after:.3} W ({:+.3} W)",
+                    "{before:.2} -> {after:.2} W ({:+.2} W)",
                     d.delta_power_w
                 ));
             }
@@ -1407,8 +1410,8 @@ fn format_power_delta_summary(deltas: &[&PowerBudgetDelta]) -> String {
             if opt_f64_changed(d.before_max_current_a, d.after_max_current_a) {
                 mode_parts.push(format!(
                     "max current {} -> {}",
-                    format_opt_limit(d.before_max_current_a, 3, " A"),
-                    format_opt_limit(d.after_max_current_a, 3, " A"),
+                    format_opt_limit(d.before_max_current_a, 2, " A"),
+                    format_opt_limit(d.after_max_current_a, 2, " A"),
                 ));
             }
 

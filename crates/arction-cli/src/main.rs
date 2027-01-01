@@ -784,9 +784,10 @@ fn status_str(status: CheckStatus) -> &'static str {
 }
 
 fn print_power_mode_line(mode: &str, util: &PowerModeUtilization) {
+    use arction_core::power_budget::format_current;
     let current_part = match (util.current_a, util.max_current_a) {
-        (Some(i), Some(cap)) => format!(", {i:.3} A / {cap:.3} A"),
-        (Some(i), None) => format!(", {i:.3} A"),
+        (Some(i), Some(cap)) => format!(", {} / {}", format_current(i), format_current(cap)),
+        (Some(i), None) => format!(", {}", format_current(i)),
         (None, _) => String::new(),
     };
     let power_cap_part = util
@@ -814,7 +815,7 @@ fn print_bandwidth_line(kind: &str, util: &BandwidthUtilization) {
     let peak = match util.max_bandwidth_mbps {
         Some(cap) => format!(
             "{} / {}",
-            unit.number(util.peak_mbps),
+            unit.load(util.peak_mbps),
             unit.measurement(cap)
         ),
         None => format!("{} (unbounded)", unit.measurement(util.peak_mbps)),

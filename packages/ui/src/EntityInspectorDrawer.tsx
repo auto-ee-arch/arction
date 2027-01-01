@@ -2,6 +2,9 @@ import {
   bandwidthRow,
   formatBandwidthLimit,
   formatPct,
+  formatCurrent,
+  formatCalculated,
+  formatTraffic,
   formatReprogrammingSummary,
   statusBadgeClass,
 } from "./format";
@@ -331,7 +334,7 @@ function resolveInspectedEntity(
   if (bus) {
     const details = [{ label: "Network", value: bus.network }];
     if ("slots" in bus) {
-      bus.slots.forEach((s, i) => details.push({ label: `Slot ${i+1}`, value: `${s.frame} · ${s.delay_ms} ms` }));
+      bus.slots.forEach((s, i) => details.push({ label: `Slot ${i+1}`, value: `${s.frame} · ${formatCalculated(s.delay_ms)} ms` }));
     } else {
       details.push({label:"PDU", value: bus.pdu}, {label:"Length", value: `${bus.length_bytes} bytes`});
       if ("can_id" in bus) {
@@ -400,7 +403,7 @@ function resolveInspectedEntity(
       details.push({ label: "Routing Mode", value: route.kind.replace(/_/g, " ") });
       details.push({
         label: "Traffic Profile",
-        value: `avg ${route.avg_mbps} Mbps · peak ${route.peak_mbps} Mbps`,
+        value: `avg ${formatTraffic(route.avg_mbps)} · peak ${formatTraffic(route.peak_mbps)}`,
       });
       if (route.traversed_networks.length > 0) {
         details.push({ label: "Traversed Networks", value: route.traversed_networks.join(", ") });
@@ -474,7 +477,7 @@ function resolveInspectedEntity(
       if (draw) {
         const drawParts: string[] = [];
         if (draw.power_w != null) drawParts.push(`${draw.power_w.toFixed(2)} W`);
-        if (draw.current_a != null) drawParts.push(`${draw.current_a.toFixed(3)} A`);
+        if (draw.current_a != null) drawParts.push(formatCurrent(draw.current_a));
         if (drawParts.length > 0) {
           details.push({ label: `Power Draw (${activePowerMode})`, value: drawParts.join(" · ") });
         }
@@ -622,7 +625,7 @@ function resolveInspectedEntity(
         {
           label: "Bandwidth Budget",
           value: util
-            ? `${bandwidthRow(util.peak_mbps, util.max_bandwidth_mbps, true)} (${formatPct(util.peak_utilization_pct)})`
+            ? `${bandwidthRow(util.peak_mbps, util.max_bandwidth_mbps)} (${formatPct(util.peak_utilization_pct)})`
             : formatBandwidthLimit(net.max_bandwidth_mbps),
         },
         {
@@ -658,7 +661,7 @@ function resolveInspectedEntity(
         {
           label: "Bandwidth Budget",
           value: util
-            ? `${bandwidthRow(util.peak_mbps, util.max_bandwidth_mbps, true)} (${formatPct(util.peak_utilization_pct)})`
+            ? `${bandwidthRow(util.peak_mbps, util.max_bandwidth_mbps)} (${formatPct(util.peak_utilization_pct)})`
             : formatBandwidthLimit(link.max_bandwidth_mbps),
         },
       ],
@@ -685,7 +688,7 @@ function resolveInspectedEntity(
         {
           label: `Load (${activePowerMode})`,
           value: modeUtil
-            ? `${modeUtil.power_w.toFixed(2)} W${modeUtil.current_a != null ? ` · ${modeUtil.current_a.toFixed(3)} A` : ""} (${formatPct(modeUtil.utilization_pct)})`
+            ? `${modeUtil.power_w.toFixed(2)} W${modeUtil.current_a != null ? ` · ${formatCurrent(modeUtil.current_a)}` : ""} (${formatPct(modeUtil.utilization_pct)})`
             : "n/a",
         },
       ],
@@ -702,7 +705,7 @@ function resolveInspectedEntity(
       {
         label: `Load (${activePowerMode})`,
         value: modeUtil
-          ? `${modeUtil.power_w.toFixed(2)} W${modeUtil.current_a != null ? ` · ${modeUtil.current_a.toFixed(3)} A` : ""} (${formatPct(modeUtil.utilization_pct)})`
+          ? `${modeUtil.power_w.toFixed(2)} W${modeUtil.current_a != null ? ` · ${formatCurrent(modeUtil.current_a)}` : ""} (${formatPct(modeUtil.utilization_pct)})`
           : "n/a",
       },
     ];

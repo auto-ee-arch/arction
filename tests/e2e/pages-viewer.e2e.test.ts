@@ -776,7 +776,7 @@ nodes:
           await powerSection.getByLabel("Power Mode").selectOption("sleep");
           expect(await powerSection.textContent()).toContain("rail-12v-aux");
           expect(await powerSection.textContent()).toContain("22.5%");
-          expect(await powerSection.textContent()).toContain("0.018 A");
+          expect(await powerSection.textContent()).toContain("0.02 A");
           expect(await powerSection.locator(".arction-budget-row--sub").count()).toBe(
             compiled.model.power_channels.length,
           );
@@ -993,9 +993,9 @@ nodes:
           await powerModeSelect.selectOption("sleep");
           expect(await powerView.textContent()).toContain("Quiescent / Dark Current");
           expect(await page.getByTestId("rf-node-rail-48v-primary").textContent()).toContain(
-            "0.021 A",
+            "0.02 A",
           );
-          expect(await page.getByTestId("rf-node-rail-12v-aux").textContent()).toContain("0.018 A");
+          expect(await page.getByTestId("rf-node-rail-12v-aux").textContent()).toContain("0.02 A");
 
           await powerModeSelect.selectOption("peak");
           expect(await page.getByTestId("rf-node-rail-48v-primary").textContent()).toContain(

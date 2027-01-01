@@ -9,7 +9,7 @@ import { useCallback, useMemo, useState } from "react";
 import type { EdgeTooltipContent } from "./EdgeTooltip";
 import { FlowCanvas, useAsyncFlowLayout } from "./flowCanvas";
 import type { FlowActions } from "./flowInteraction";
-import { statusBadgeClass } from "./format";
+import { formatTraffic, statusBadgeClass } from "./format";
 import {
   applyLogicalHighlights,
   buildLogicalGraph,
@@ -122,10 +122,10 @@ function buildLogicalEdgeTooltip(edge: LogicalFlowEdge): EdgeTooltipContent {
   }
   if (data?.peakMbps !== undefined && data.peakMbps > 0) {
     const avgPart =
-      data.avgMbps !== undefined ? `avg ${data.avgMbps} · ` : "";
+      data.avgMbps !== undefined ? `avg ${formatTraffic(data.avgMbps, false)} · ` : "";
     details.push({
       label: "Bandwidth",
-      value: `${avgPart}peak ${data.peakMbps} Mbps`,
+      value: `${avgPart}peak ${formatTraffic(data.peakMbps)}`,
     });
   }
 

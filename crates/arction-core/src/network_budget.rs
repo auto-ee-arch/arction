@@ -1349,7 +1349,7 @@ fn build_and_check_utilization(
         if let Some(cap) = spec.max_bandwidth_mbps {
             let unit = crate::bandwidth::BandwidthUnit::for_capacity(Some(cap));
             let avg = unit.measurement(avg_mbps);
-            let peak = unit.number(peak_mbps);
+            let peak = unit.load(peak_mbps);
             let limit = unit.measurement(cap);
             if cap == 0.0 && (avg_mbps > 0.0 || peak_mbps > 0.0) {
                 if let Some((code, sev)) =

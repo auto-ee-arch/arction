@@ -184,7 +184,7 @@ describe("ImpactPreview", () => {
     // Budget numbers and deltas are formatted without IEEE-754 float noise
     expect(screen.getByText("Average (Mbps) 12.1 → 12.3 (+0.2)")).toBeTruthy();
     expect(screen.getByText("Peak (%) 33.3 → 66.7 (+33.3pp)")).toBeTruthy();
-    expect(screen.getByText("Current (A) 0.123 → 0.457 (+0.333)")).toBeTruthy();
+    expect(screen.getByText("Current (A) 0.12 → 0.46 (+0.33)")).toBeTruthy();
     expect(screen.getByText("Demand 2 → 5 (+3)")).toBeTruthy();
 
     // Selecting a branch from the dropdown switches base ref and compares immediately

@@ -125,7 +125,7 @@ it("filters LIN frames and ordered slots together and selects their ScheduleTabl
       id: "cycle",
       name: "Rear loop",
       network: "rear",
-      slots: [{ frame: "rx-rear", delay_ms: 20 }],
+      slots: [{ frame: "rx-rear", delay_ms: 20.126 }],
     },
   ];
   render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
@@ -136,7 +136,9 @@ it("filters LIN frames and ordered slots together and selects their ScheduleTabl
   fireEvent.change(filter, { target: { value: "rear" } });
   expect(screen.queryByRole("row", { name: /Request front/ })).toBeNull();
   expect(screen.getByRole("row", { name: /Request rear/ }).textContent).toContain("node-ccu");
-  fireEvent.click(screen.getByRole("row", { name: /Rear loop.*20 ms/ }));
+  const loop = screen.getByRole("row", { name: /Rear loop/ });
+  expect(within(loop).getAllByRole("cell")[2].textContent).toBe("20.13 ms");
+  fireEvent.click(loop);
   expect(screen.getByTestId("entity-inspector").textContent).toContain("ScheduleTable");
   expect(screen.queryByRole("button", { name: /add |delete|save /i })).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: "CAN/CAN-FD" }));

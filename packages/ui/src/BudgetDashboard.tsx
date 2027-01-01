@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   bandwidthRow,
   formatPct,
+  formatPowerMetric,
   formatReprogrammingSummary,
   resolvePowerModes,
   statusBadgeClass,
@@ -17,7 +18,6 @@ import {
   type BandwidthUtilization,
   type CheckStatus,
   type PagesModelBundle,
-  type PowerModeUtilization,
   type Problem,
 } from "./types";
 
@@ -41,22 +41,6 @@ interface Row {
   metric: string;
   sub?: boolean;
   children?: Row[];
-}
-
-function formatPowerMetric(modeUtil: PowerModeUtilization): string {
-  const powerPart =
-    modeUtil.max_power_w !== null
-      ? `${modeUtil.power_w.toFixed(2)} W / ${modeUtil.max_power_w.toFixed(1)} W`
-      : `${modeUtil.power_w.toFixed(2)} W`;
-  const currentPart =
-    modeUtil.current_a !== null
-      ? modeUtil.max_current_a !== null
-        ? ` · ${modeUtil.current_a.toFixed(3)} A / ${modeUtil.max_current_a.toFixed(3)} A`
-        : ` · ${modeUtil.current_a.toFixed(3)} A`
-      : modeUtil.max_current_a !== null
-        ? ` · max ${modeUtil.max_current_a.toFixed(3)} A`
-        : "";
-  return `${powerPart}${currentPart} (${formatPct(modeUtil.utilization_pct)})`;
 }
 
 export function BudgetDashboard({

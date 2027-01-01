@@ -199,7 +199,7 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
                     d.before_current_a,
                     d.after_current_a,
                     d.delta_current_a,
-                    3,
+                    2,
                     "",
                     "",
                 );

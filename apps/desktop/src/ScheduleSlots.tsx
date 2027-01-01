@@ -1,4 +1,4 @@
-import type { Frame } from "@arction/ui";
+import { formatCalculated, type Frame } from "@arction/ui";
 
 type Slot = { frame: string; delay_ms: string | number; source?: number | null };
 
@@ -41,7 +41,7 @@ export function ScheduleSlots({
   const cycle = slots.reduce((sum, s) => sum + Number(s.delay_ms), 0);
   return (
     <fieldset className="arction-subitems arction-slots" disabled={busy}>
-      <legend>Slots · {Number(cycle.toFixed(6))} ms cycle</legend>
+      <legend>Slots · {formatCalculated(cycle)} ms cycle</legend>
       {slots.map((slot, i) => (
         <div key={i}>
           <label>

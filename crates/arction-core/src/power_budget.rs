@@ -9,6 +9,19 @@ use crate::problems::{
 use crate::model::{LoadedProject, Node, PowerChannel, PowerLimit, PowerRail, Sourced};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+/// Keep sleep-mode currents visible without printing long fractional values.
+pub fn format_current(amps: f64) -> String {
+    if amps != 0.0 && amps.abs() < 0.01 {
+        let ma = amps * 1000.0;
+        if ma.abs() < 0.005 {
+            return if ma < 0.0 { ">-0.01 mA" } else { "<0.01 mA" }.into();
+        }
+        let text = format!("{ma:.2}");
+        return format!("{} mA", text.trim_end_matches('0').trim_end_matches('.'));
+    }
+    format!("{amps:.2} A")
+}
+
 const VOLTAGE_EPSILON: f64 = 1e-6;
 
 #[derive(Debug, Clone, Copy)]
@@ -839,7 +852,7 @@ fn evaluate_mode_utilization(
                         measurement.power_w,
                         measurement
                             .current_a
-                            .map(|i| format!(" ({i:.3} A)"))
+                            .map(|i| format!(" ({})", format_current(i)))
                             .unwrap_or_default()
                     ),
                     file: Some(ctx.file.to_string()),
@@ -889,8 +902,8 @@ fn format_limit_summary(measurement: PowerMeasurement, limit: &PowerLimit) -> St
     }
     if let Some(i) = measurement.current_a {
         match limit.max_current_a {
-            Some(cap) => parts.push(format!("{i:.3} A / {cap:.3} A")),
-            None => parts.push(format!("{i:.3} A")),
+            Some(cap) => parts.push(format!("{} / {}", format_current(i), format_current(cap))),
+            None => parts.push(format_current(i)),
         }
     }
     parts.join(", ")

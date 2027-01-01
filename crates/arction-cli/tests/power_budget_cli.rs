@@ -1444,8 +1444,8 @@ power_channels:
     let human_stdout2 = String::from_utf8_lossy(&human_out2.stdout);
     let sleep_line = human_stdout2
         .lines()
-        .find(|line| line.contains("sleep:") && line.contains("0.000 A"))
-        .expect("expected sleep line with 0.000 A cap in human output");
+        .find(|line| line.contains("sleep:") && line.contains("0.00 A"))
+        .expect("expected sleep line with 0.00 A cap in human output");
     assert!(
         !sleep_line.contains("(unbounded)"),
         "zero-capacity breach must not be labeled (unbounded): {sleep_line}"

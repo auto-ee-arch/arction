@@ -2,6 +2,7 @@ import { ProblemPills } from "./communication/ProblemPills";
 import { useEffect, useState } from "react";
 import { canDlcCode, isCanBusNetwork, isLinBusNetwork } from "./busProtocol";
 import { isMulticastIp } from "./ipAddressing";
+import { formatCalculated } from "./format";
 import { carrierVlanLabel } from "./vlan";
 import type { IndexedEntity } from "./search";
 import {
@@ -450,7 +451,7 @@ export function CommunicationMatrix({
               ? `${element.id} · bit ${mapping?.start_bit ?? 0} (${element.length_bits} bits)`
               : signal
                 ? signal.avg_mbps != null && signal.peak_mbps != null
-                  ? `${signal.id} · ${signal.avg_mbps}/${signal.peak_mbps} Mbps`
+                  ? `${signal.id}${formatMemberBandwidth(signal.avg_mbps, signal.peak_mbps)}`
                   : signal.id
                 : ""}
           </small>
@@ -869,10 +870,10 @@ export function CommunicationMatrix({
                           </button>
                         </td>
                         <td>{t.network}</td>
-                        <td>{Number(cycle.toFixed(6))} ms</td>
+                        <td>{formatCalculated(cycle)} ms</td>
                         <td>{slot ? i + 1 : "—"}</td>
                         <td>{slot?.frame}</td>
-                        <td>{slot && `${slot.delay_ms} ms`}</td>
+                        <td>{slot && `${formatCalculated(slot.delay_ms)} ms`}</td>
                       </tr>
                     ));
                   })}

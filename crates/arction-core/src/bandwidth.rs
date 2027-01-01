@@ -27,17 +27,35 @@ impl BandwidthUnit {
         if v == 0.0 {
             return "0".into();
         }
-        let digits = (5.0 - v.abs().log10().floor()).max(0.0) as usize;
-        let s = format!("{v:.digits$}");
-        if digits == 0 {
-            s
-        } else {
-            s.trim_end_matches('0').trim_end_matches('.').into()
+        if v.abs() < 0.005 {
+            return if v < 0.0 { ">-0.01" } else { "<0.01" }.into();
+        }
+        let text = format!("{v:.2}");
+        text.trim_end_matches('0').trim_end_matches('.').into()
+    }
+
+    fn smaller_unit(&self, mbps: f64) -> Option<Self> {
+        if mbps == 0.0 || (mbps * self.scale).abs() >= 0.01 {
+            return None;
+        }
+        [(1.0, "Mbps"), (1000.0, "kbps"), (1e6, "bps")]
+            .into_iter()
+            .find(|&(scale, _)| scale > self.scale && ((mbps * scale).abs() >= 0.01 || scale == 1e6))
+            .map(|(scale, label)| Self { scale, label })
+    }
+
+    /// The capacity already carries the unit unless the load needs a smaller one.
+    pub fn load(&self, mbps: f64) -> String {
+        match self.smaller_unit(mbps) {
+            Some(unit) => unit.measurement(mbps),
+            None => self.number(mbps),
         }
     }
 
     pub fn measurement(&self, mbps: f64) -> String {
-        format!("{} {}", self.number(mbps), self.label)
+        let smaller = self.smaller_unit(mbps);
+        let unit = smaller.as_ref().unwrap_or(self);
+        format!("{} {}", unit.number(mbps), unit.label)
     }
 
     pub fn delta(&self, before: Option<f64>, after: Option<f64>, delta: f64) -> String {

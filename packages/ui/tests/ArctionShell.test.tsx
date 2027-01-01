@@ -77,14 +77,14 @@ describe("ArctionShell", () => {
     const powerSection = within(dashboard).getByTestId("budget-power-section");
     expect(within(powerSection).getByText(/60\.00 W \/ 120\.0 W/)).toBeTruthy();
     expect(within(powerSection).getByText(/60\.00 W \/ 100\.0 W/)).toBeTruthy();
-    expect(within(powerSection).getByText(/5\.000 A \/ 25\.000 A/)).toBeTruthy();
+    expect(within(powerSection).getByText(/5\.00 A \/ 25\.00 A/)).toBeTruthy();
 
     // Switch PowerMode to sleep: both rail AND low-utilization (<20%) PowerChannel remain visible
     const modeSelect = within(powerSection).getByLabelText("Power Mode");
     fireEvent.change(modeSelect, { target: { value: "sleep" } });
     expect(within(powerSection).getByText("ch-ccu")).toBeTruthy();
-    expect(within(powerSection).getByText(/0\.020 A \/ 0\.080 A \(25\.0%\)/)).toBeTruthy();
-    expect(within(powerSection).getByText(/0\.020 A \/ 25\.000 A \(0\.1%\)/)).toBeTruthy();
+    expect(within(powerSection).getByText(/0\.02 A \/ 0\.08 A \(25\.0%\)/)).toBeTruthy();
+    expect(within(powerSection).getByText(/0\.02 A \/ 25\.00 A \(0\.1%\)/)).toBeTruthy();
   });
 
   it("supports global search (including Allocation entities), Domain/Team filtering, and keyboard-accessible selection", () => {
@@ -285,10 +285,13 @@ it("shows LIN and light Gigabit traffic in capacity units without losing small l
     { peak_mbps: 0.00192, max_bandwidth_mbps: 0.0192, peak_utilization_pct: 10 });
   Object.assign(bundle.budgets.network.networks["net-eth-backbone"],
     { peak_mbps: 0.00192, max_bandwidth_mbps: 1000 });
+  Object.assign(bundle.budgets.network.links["link-ccu-eth"],
+    { peak_mbps: 3.8163, max_bandwidth_mbps: 5 });
   render(<ArctionShell mode="readonly" model={bundle} />);
   const budget = screen.getByTestId("budget-network-section");
+  expect(budget.textContent).toContain("3.82 / 5 Mbps");
   expect(budget.textContent).toContain("1.92 / 19.2 kbps (10.0%)");
-  expect(budget.textContent).toContain("0.00000192 / 1 Gbps");
+  expect(budget.textContent).toContain("1.92 kbps / 1 Gbps");
   expect((await screen.findByTestId("rf-node-net-canfd-front")).textContent).toContain("1.92 / 19.2 kbps");
 });
 
@@ -461,3 +464,16 @@ it.each(["communication", "power"] as const)(
     expect(saved.closest<HTMLElement>(".react-flow__node")?.style.height).toBe("240px");
   },
 );
+
+it("rounds computed traffic in the Inspector and preserves the original route precision", async () => {
+  const bundle = createFixtureBundle();
+  bundle.budgets.network.routes["if-objects"] = {
+    interface_id: "if-objects", kind: "inferred", avg_mbps: 0.00192, peak_mbps: 2.71005,
+    traversed_networks: ["net-canfd-front"], traversed_links: [],
+  };
+  render(<ArctionShell mode="readonly" model={bundle} />);
+  await screen.findByTestId("rf-node-net-canfd-front");
+  fireEvent.click(within(screen.getByTestId("search-results")).getByText("Detected Objects"));
+  expect(screen.getByTestId("entity-inspector").textContent).toContain("avg 1.92 kbps · peak 2.71 Mbps");
+  expect(bundle.budgets.network.routes["if-objects"].peak_mbps).toBe(2.71005);
+});

@@ -18,7 +18,7 @@ import { SwitchGlyph } from "./communication/CommunicationGlyphs";
 import type { EdgeTooltipContent } from "./EdgeTooltip";
 import { FlowCanvas, useAsyncFlowLayout } from "./flowCanvas";
 import type { FlowActions } from "./flowInteraction";
-import { formatPct, statusBadgeClass } from "./format";
+import { formatPct, formatTraffic, statusBadgeClass } from "./format";
 import { OrthogonalElkEdge } from "./OrthogonalEdge";
 import type { FilterCriteria } from "./search";
 import type { TraceabilityChain } from "./traceability";
@@ -302,7 +302,7 @@ function buildAllocationEdgeTooltip(
   if (data?.routeKind === "intra_node") {
     details.push({ label: "Routing", value: "Intra-Node (0 external load)" });
   } else if (data?.peakMbps !== undefined && data.peakMbps > 0) {
-    details.push({ label: "Peak Bandwidth", value: `${data.peakMbps} Mbps` });
+    details.push({ label: "Peak Bandwidth", value: `${formatTraffic(data.peakMbps)}` });
   }
 
   return {

@@ -1939,3 +1939,28 @@ fn matrix_uses_inherited_vlans_for_socket_and_service_rows() {
         .iter()
         .all(|row| row.vlan.starts_with("VLAN 10")));
 }
+
+#[test]
+fn dbc_derives_missing_upper_bound_from_scaled_signal() {
+    let project = create_full_v2_fixture();
+    let path = project.path().join("logical/all.yaml");
+    let yaml = fs::read_to_string(&path).unwrap();
+    fs::write(&path, yaml.replacen("min: 0\n        max: 250", "min: 10", 1)).unwrap();
+    let dbc = export_communication_matrix(
+        project.path(),
+        MatrixExportFormat::Dbc,
+        &MatrixExportOptions { network: Some("net-canfd".into()) },
+    ).unwrap();
+    let dbc = String::from_utf8(dbc).unwrap();
+    assert!(dbc.contains("[10|3276.75]"), "{dbc}");
+}
+
+#[test]
+fn someip_matrix_keeps_sd_port_without_multicast_address() {
+    let project = create_full_v2_fixture();
+    let path = project.path().join("communication/matrix.yaml");
+    let yaml = fs::read_to_string(&path).unwrap();
+    fs::write(&path, yaml.replace("multicast_ip: 224.244.224.245, port: 30490, ttl_s: 3", "port: 30490")).unwrap();
+    let matrix = derive_communication_matrix(project.path(), &MatrixExportOptions::default()).unwrap();
+    assert_eq!(matrix.someip_rows[0].sd_summary, "port 30490");
+}

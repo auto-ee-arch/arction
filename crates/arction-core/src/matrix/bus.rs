@@ -66,6 +66,27 @@ impl super::MappedSignalFields {
             ))),
         }
     }
+    fn dbc_bounds(&self, len: u64, signed: bool) -> Result<(f64, f64), MatrixExportError> {
+        let (min, max) = match (self.min, self.max) {
+            (None, None) => return Ok((0., 0.)),
+            (Some(min), Some(max)) => (min, max),
+            (min, max) => {
+                let limit = 2f64.powf(len as f64 - if signed { 1. } else { 0. });
+                let physical = |raw: f64| raw * self.factor.unwrap_or(1.) + self.offset.unwrap_or(0.);
+                let a = physical(if signed { -limit } else { 0. });
+                let b = physical(limit - 1.);
+                (min.unwrap_or(a.min(b)), max.unwrap_or(a.max(b)))
+            }
+        };
+        if !min.is_finite() || !max.is_finite() || min > max {
+            return Err(MatrixExportError::InvalidBus(format!(
+                "{}: invalid DBC range [{min}|{max}]",
+                self.element_or_interface_id
+            )));
+        }
+        Ok((min, max))
+    }
+
     fn big_endian(&self) -> Result<bool, MatrixExportError> {
         match self.byte_order.as_str() {
             "big_endian" => Ok(true),
@@ -219,13 +240,14 @@ pub(super) fn dbc(
             } else {
                 '+'
             };
+            let (min, max) = s.dbc_bounds(len, sign == '-')?;
             writeln!(
                 output,
                 " SG_ {signal} : {start}|{len}@{order}{sign} ({},{}) [{}|{}] \"{}\" {receivers}",
                 s.factor.unwrap_or(1.),
                 s.offset.unwrap_or(0.),
-                s.min.unwrap_or(0.),
-                s.max.unwrap_or(0.),
+                min,
+                max,
                 escaped(&s.unit)
             )
             .unwrap();

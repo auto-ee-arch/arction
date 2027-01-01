@@ -983,6 +983,8 @@ fn derive_someip_rows(ctx: &DerivationContext<'_>) -> Vec<SomeIpMatrixRow> {
                     } else {
                         parts.push(ip.to_string());
                     }
+                } else if let Some(port) = sd.port {
+                    parts.push(format!("port {port}"));
                 }
                 if let Some(ttl) = sd.ttl_s {
                     parts.push(format!("TTL {ttl}s"));

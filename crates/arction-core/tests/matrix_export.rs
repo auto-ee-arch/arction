@@ -1986,3 +1986,12 @@ fn someip_matrix_keeps_sd_port_without_multicast_address() {
     let matrix = derive_communication_matrix(project.path(), &MatrixExportOptions::default()).unwrap();
     assert_eq!(matrix.someip_rows[0].sd_summary, "port 30490");
 }
+
+#[test]
+fn matrix_formats_keep_their_default_export_names() {
+    use MatrixExportFormat::*;
+    for (format, extension) in [(Csv, "csv"), (Xlsx, "xlsx"), (Html, "html"), (Dbc, "dbc"), (Ldf, "ldf")] {
+        assert_eq!(format.as_str(), extension);
+        assert_eq!(format.default_filename(), format!("communication-matrix.{extension}"));
+    }
+}

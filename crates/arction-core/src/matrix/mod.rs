@@ -30,24 +30,22 @@ pub enum MatrixExportFormat {
 }
 
 impl MatrixExportFormat {
-    pub const fn as_str(self) -> &'static str {
+    const fn metadata(self) -> (&'static str, &'static str) {
         match self {
-            Self::Csv => "csv",
-            Self::Xlsx => "xlsx",
-            Self::Html => "html",
-            Self::Dbc => "dbc",
-            Self::Ldf => "ldf",
+            Self::Csv => ("csv", "communication-matrix.csv"),
+            Self::Xlsx => ("xlsx", "communication-matrix.xlsx"),
+            Self::Html => ("html", "communication-matrix.html"),
+            Self::Dbc => ("dbc", "communication-matrix.dbc"),
+            Self::Ldf => ("ldf", "communication-matrix.ldf"),
         }
     }
 
+    pub const fn as_str(self) -> &'static str {
+        self.metadata().0
+    }
+
     pub const fn default_filename(self) -> &'static str {
-        match self {
-            Self::Csv => "communication-matrix.csv",
-            Self::Xlsx => "communication-matrix.xlsx",
-            Self::Html => "communication-matrix.html",
-            Self::Dbc => "communication-matrix.dbc",
-            Self::Ldf => "communication-matrix.ldf",
-        }
+        self.metadata().1
     }
 }
 

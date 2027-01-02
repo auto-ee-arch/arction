@@ -47,10 +47,11 @@ const POWER_MODE_BUDGET_PROBLEM_CODES = new Set([
 export function getProblemStatus(
   bundle: PagesModelBundle,
   entityId: string,
+  excludedCodes?: ReadonlySet<string>,
 ): CheckStatus {
   let status: CheckStatus = "ok";
   for (const problem of bundle.problems) {
-    if (problem.entity_id === entityId) {
+    if (problem.entity_id === entityId && !excludedCodes?.has(problem.code)) {
       status = worstStatus(status, problem.severity === "error" ? "error" : "warning");
     }
   }
@@ -108,7 +109,7 @@ function collectPowerEntityIds(bundle: PagesModelBundle): Set<string> {
     ids.add(ch.id);
   }
   for (const [id, entry] of Object.entries(bundle.traceability)) {
-    if (POWER_ENTITY_KINDS.has(entry.kind)) {
+    if (entry.kind !== "data_element" && POWER_ENTITY_KINDS.has(entry.kind)) {
       ids.add(id);
     }
   }
@@ -137,16 +138,17 @@ function buildAdjacencyMaps(
     }
   }
 
-  // Bottom-up communication dependencies (ADR 0016): PDU -> DataElement -> Interface
+  // Older bundles lack nested DataElement trace entries.
   for (const signal of bundle.model.interfaces) {
     for (const element of signal.data_elements ?? []) {
+      if (bundle.traceability[element.id]) continue;
       addSetEdge(upstream, signal.id, element.id);
       addSetEdge(downstream, element.id, signal.id);
     }
   }
   for (const pdu of bundle.model.pdus ?? []) {
     for (const { element } of pdu.mappings) {
-      if (!element) continue;
+      if (!element || bundle.traceability[element]) continue;
       addSetEdge(upstream, element, pdu.id);
       addSetEdge(downstream, pdu.id, element);
     }
@@ -155,6 +157,7 @@ function buildAdjacencyMaps(
   // Augment with ComputePartition hierarchy: Node -> ComputePartition -> LogicalFunction
   for (const node of bundle.model.nodes) {
     for (const part of node.partitions) {
+      if (bundle.traceability[part.id]) continue;
       addSetEdge(upstream, part.id, node.id);
       addSetEdge(downstream, node.id, part.id);
       addSetEdge(related, part.id, node.id);
@@ -163,7 +166,9 @@ function buildAdjacencyMaps(
   }
 
   for (const alloc of bundle.model.function_allocations) {
-    if (alloc.partition) {
+    if (alloc.partition && !bundle.traceability[alloc.partition]) {
+      upstream.get(alloc.function)?.delete(alloc.node);
+      downstream.get(alloc.node)?.delete(alloc.function);
       addSetEdge(upstream, alloc.function, alloc.partition);
       addSetEdge(downstream, alloc.partition, alloc.function);
       addSetEdge(related, alloc.partition, alloc.function);

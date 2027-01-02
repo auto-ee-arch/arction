@@ -346,8 +346,6 @@ fn resolve_vlan_subnet<'a>(
 
 type NodeVlanKey<'a> = (&'a str, Option<&'a str>, Option<u16>);
 type NodeVlanIpMap<'a> = BTreeMap<NodeVlanKey<'a>, (Ipv4Addr, &'a str)>;
-type StaticVlanScope<'a> = (Option<&'a str>, Option<u16>);
-type RouteNodeVlanIpMap<'a> = BTreeMap<NodeVlanKey<'a>, (Ipv4Addr, &'a str, StaticVlanScope<'a>)>;
 
 pub fn validate_static(
     project: &LoadedProject,
@@ -355,19 +353,18 @@ pub fn validate_static(
     problems: &mut Vec<Problem>,
 ) {
     let node_ids: BTreeSet<&str> = project.nodes.iter().map(|n| n.item.id.as_str()).collect();
-    let mut node_vlan_ip: NodeVlanIpMap<'_> = BTreeMap::new();
     let mut provider_tuples: BTreeMap<(Ipv4Addr, u16, SocketProtocol), &str> = BTreeMap::new();
 
     for subject in subjects {
-        let (resolved_net, subnet) = match resolve_vlan_subnet(project, subject.network, subject.vlan_id) {
-            VlanResolution::Resolved(net, cidr) => (net, cidr),
+        let subnet = match resolve_vlan_subnet(project, subject.network, subject.vlan_id) {
+            VlanResolution::Resolved(_, cidr) => cidr,
             VlanResolution::UndeclaredVlan(vid, net_id) => {
                 let message = match net_id {
                     Some(net) => format!("VLAN {vid} is not declared on Ethernet Network '{net}'"),
                     None => format!("VLAN {vid} is not declared on any Ethernet Network"),
                 };
                 push_error(problems, subject, "undeclared_vlan", message);
-                (net_id, None)
+                None
             }
             VlanResolution::AmbiguousNetwork(vid, nets) => {
                 push_error(
@@ -379,7 +376,7 @@ pub fn validate_static(
                         nets.join(", ")
                     ),
                 );
-                (None, None)
+                None
             }
         };
 
@@ -455,27 +452,6 @@ pub fn validate_static(
                         );
                     }
                 }
-                if node_ids.contains(ep.node) {
-                    let key = (ep.node, resolved_net, subject.vlan_id);
-                    if let Some(&(existing_ip, first_entity)) = node_vlan_ip.get(&key) {
-                        if existing_ip != ip {
-                            let vlan_desc = subject
-                                .vlan_id
-                                .map_or_else(|| "default VLAN".to_string(), |v| format!("VLAN {v}"));
-                            push_error(
-                                problems,
-                                subject,
-                                "node_vlan_ip_conflict",
-                                format!(
-                                    "Node '{}' declares conflicting unicast IP '{ip}' in {vlan_desc} (already uses '{existing_ip}' in '{first_entity}')",
-                                    ep.node
-                                ),
-                            );
-                        }
-                    } else {
-                        node_vlan_ip.insert(key, (ip, subject.entity_id));
-                    }
-                }
             }
 
             if ep.is_provider {
@@ -510,8 +486,10 @@ pub(crate) fn validate_routes(
     subjects: &[AddressingSubject<'_>],
     routes: &BTreeMap<String, ResolvedInterfaceRoute>,
     has_vlan_path: impl Fn(&str, &str, Option<&str>, Option<u16>) -> bool,
+    link_permits_vlan: impl Fn(&str, Option<u16>) -> bool,
     problems: &mut Vec<Problem>,
 ) {
+    let port_networks = project.port_networks();
     let fn_to_node: BTreeMap<&str, &str> = project
         .function_allocations
         .iter()
@@ -528,11 +506,17 @@ pub(crate) fn validate_routes(
         .map(|i| (i.item.id.as_str(), &i.item))
         .collect();
     let node_ids: BTreeSet<&str> = project.nodes.iter().map(|n| n.item.id.as_str()).collect();
-    let eth_net_ids: BTreeSet<&str> = project
+    let priorities: BTreeMap<_, _> = project
+        .socket_connections
+        .iter()
+        .map(|s| (s.item.id.as_str(), s.item.priority))
+        .chain(project.service_bindings.iter().map(|s| (s.item.id.as_str(), s.item.priority)))
+        .collect();
+    let eth_networks: BTreeMap<_, _> = project
         .networks
         .iter()
         .filter(|n| n.item.is_ethernet())
-        .map(|n| n.item.id.as_str())
+        .map(|n| (n.item.id.as_str(), &n.item))
         .collect();
 
     let mut route_nodes_by_iface: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
@@ -564,7 +548,7 @@ pub(crate) fn validate_routes(
         route_nodes_by_iface.insert(iface_id.as_str(), nodes);
     }
 
-    let mut route_node_vlan_ip: RouteNodeVlanIpMap<'_> = BTreeMap::new();
+    let mut route_node_vlan_ip: NodeVlanIpMap<'_> = BTreeMap::new();
 
     for subject in subjects {
         let (static_net, static_subnet) =
@@ -587,7 +571,7 @@ pub(crate) fn validate_routes(
                 .traversed_networks
                 .iter()
                 .map(String::as_str)
-                .filter(|n| eth_net_ids.contains(n))
+                .filter(|n| eth_networks.contains_key(n))
                 .collect();
             let eff_net = static_net
                 .or_else(|| {
@@ -610,6 +594,23 @@ pub(crate) fn validate_routes(
         }
 
         for &(eff_net, eff_vlan) in &resolved_scopes {
+            // Queue membership depends on the network and VLAN selected by routing.
+            if let (Some(net_id), Some(&Some(pcp))) = (eff_net, priorities.get(subject.entity_id)) {
+                if let Some(eth) = eth_networks.get(net_id).and_then(|n| n.ethernet.as_ref()) {
+                    if !eth.queues.is_empty()
+                        && !eth.queues.iter().any(|q| {
+                            q.id == pcp && q.vlan_id.is_none_or(|v| eff_vlan == Some(v))
+                        })
+                    {
+                        push_error(
+                            problems,
+                            subject,
+                            "undeclared_queue",
+                            format!("no matching queue for priority {pcp} on Ethernet Network '{net_id}'"),
+                        );
+                    }
+                }
+            }
             let eff_subnet = match resolve_vlan_subnet(project, eff_net, eff_vlan) {
                 VlanResolution::Resolved(_, cidr) => cidr,
                 _ => None,
@@ -641,10 +642,8 @@ pub(crate) fn validate_routes(
                 }
                 if node_ids.contains(ep.node) {
                     let key = (ep.node, eff_net, eff_vlan);
-                    if let Some(&(existing_ip, first_entity, first_static_scope)) =
-                        route_node_vlan_ip.get(&key)
-                    {
-                        if existing_ip != ip && first_static_scope != static_scope {
+                    if let Some(&(existing_ip, first_entity)) = route_node_vlan_ip.get(&key) {
+                        if existing_ip != ip {
                             let vlan_desc = eff_vlan
                                 .map_or_else(|| "default VLAN".to_string(), |v| format!("VLAN {v}"));
                             push_error(
@@ -658,7 +657,7 @@ pub(crate) fn validate_routes(
                             );
                         }
                     } else {
-                        route_node_vlan_ip.insert(key, (ip, subject.entity_id, static_scope));
+                        route_node_vlan_ip.insert(key, (ip, subject.entity_id));
                     }
                 }
             }
@@ -705,7 +704,61 @@ pub(crate) fn validate_routes(
 
         let mcast_network = subject.network.or(static_net);
         let mut checked_mcast_targets: BTreeSet<&str> = BTreeSet::new();
+        let mut checked_unicast_targets: BTreeSet<&str> = BTreeSet::new();
         let mut reported_off_route: BTreeSet<(&str, &str)> = BTreeSet::new();
+        let mut reported_vlan_conflict: BTreeSet<&str> = BTreeSet::new();
+
+        if let Some(subj_vid) = subject.vlan_id {
+            for &iface_id in &subject.interface_ids {
+                if let Some(iface_vid) = iface_by_id.get(iface_id).and_then(|i| i.vlan_id) {
+                    if subj_vid != iface_vid && reported_vlan_conflict.insert(iface_id) {
+                        push_error(
+                            problems,
+                            subject,
+                            "vlan_conflict",
+                            format!(
+                                "declared vlan_id {subj_vid} conflicts with Interface '{iface_id}' hard constraint vlan_id {iface_vid}"
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+
+        let has_routed_vlan_path = |from: &str, to: &str, net: Option<&str>, vid: u16| -> bool {
+            let mut saw_routed_eth = false;
+            for &iface_id in &subject.interface_ids {
+                let Some(route) = routes.get(iface_id) else {
+                    continue;
+                };
+                if route.kind == RouteKind::Unrouted {
+                    continue;
+                }
+                let eth_links_on_route: Vec<&crate::model::Link> = route
+                    .traversed_links
+                    .iter()
+                    .filter_map(|lid| link_by_id.get(lid.as_str()).copied())
+                    .filter(|link| {
+                        let eff = port_networks.effective(link);
+                        net.is_none_or(|n| eff.is_none_or(|e| e == n))
+                            && eff.is_none_or(|n| eth_networks.contains_key(n))
+                    })
+                    .collect();
+                if eth_links_on_route.is_empty() {
+                    continue;
+                }
+                saw_routed_eth = true;
+                let permitted: Vec<&crate::model::Link> = eth_links_on_route
+                    .into_iter()
+                    .filter(|link| link_permits_vlan(link.id.as_str(), Some(vid)))
+                    .collect();
+                if links_connect_nodes(from, to, &permitted, &port_networks) {
+                    return true;
+                }
+            }
+            !saw_routed_eth
+        };
+
         for ep in &subject.endpoints {
             if !node_ids.contains(ep.node) {
                 continue;
@@ -741,7 +794,8 @@ pub(crate) fn validate_routes(
                     if node_ids.contains(p_node)
                         && p_node != ep.node
                         && checked_mcast_targets.insert(ep.node)
-                        && !has_vlan_path(p_node, ep.node, mcast_network, effective_vlan)
+                        && (!has_vlan_path(p_node, ep.node, mcast_network, effective_vlan)
+                            || effective_vlan.is_some_and(|vid| !has_routed_vlan_path(p_node, ep.node, mcast_network, vid)))
                     {
                         let vlan_label = effective_vlan
                             .map_or_else(|| "a common VLAN".to_string(), |v| format!("VLAN {v}"));
@@ -756,7 +810,74 @@ pub(crate) fn validate_routes(
                         );
                     }
                 }
+            } else if !ep.is_provider {
+                if let (Some(p_node), Some(vid)) = (provider_node, effective_vlan) {
+                    if node_ids.contains(p_node)
+                        && p_node != ep.node
+                        && checked_unicast_targets.insert(ep.node)
+                        && (!has_vlan_path(p_node, ep.node, mcast_network, Some(vid))
+                            || !has_routed_vlan_path(p_node, ep.node, mcast_network, vid))
+                    {
+                        push_error(
+                            problems,
+                            subject,
+                            "vlan_unreachable",
+                            format!(
+                                "endpoint on Node '{}' is not reachable from provider Node '{p_node}' over VLAN {vid}",
+                                ep.node
+                            ),
+                        );
+                    }
+                }
             }
         }
     }
+}
+
+fn links_connect_nodes<'a>(
+    from: &str,
+    to: &str,
+    links: &[&'a crate::model::Link],
+    port_networks: &crate::model::PortNetworks<'a>,
+) -> bool {
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum Vertex<'a> {
+        Node(&'a str),
+        Network(&'a str),
+    }
+
+    if from == to {
+        return true;
+    }
+    let mut adj: BTreeMap<Vertex<'a>, Vec<Vertex<'a>>> = BTreeMap::new();
+    for link in links {
+        let u = Vertex::Node(link.from_node.as_str());
+        let v = match (link.to_node.as_deref(), port_networks.effective(link)) {
+            (Some(target), _) => Vertex::Node(target),
+            (None, Some(net)) => Vertex::Network(net),
+            (None, None) => continue,
+        };
+        if u != v {
+            adj.entry(u).or_default().push(v);
+            adj.entry(v).or_default().push(u);
+        }
+    }
+    let mut visited = BTreeSet::new();
+    let mut queue = std::collections::VecDeque::new();
+    let start = Vertex::Node(from);
+    visited.insert(start);
+    queue.push_back(start);
+    while let Some(curr) = queue.pop_front() {
+        if curr == Vertex::Node(to) {
+            return true;
+        }
+        if let Some(neighbors) = adj.get(&curr) {
+            for &next in neighbors {
+                if visited.insert(next) {
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+    false
 }

@@ -556,7 +556,7 @@ describe("Desktop Diagnostics Authoring", () => {
     expect(await within(modal).findByRole("alert")).toBeTruthy();
     expect(updateReprogrammingBudgetConfig).not.toHaveBeenCalled();
 
-    // F3: Valid efficiency in (0, 0.01) such as 0.005 is accepted
+    // F3: Valid efficiency in (0, 0.01) such as 0.005 is accepted — and only modified field is submitted (S3/F1)
     fireEvent.change(within(modal).getByLabelText(/Transfer Efficiency/i), {
       target: { value: "0.005" },
     });
@@ -567,9 +567,109 @@ describe("Desktop Diagnostics Authoring", () => {
     await waitFor(() =>
       expect(updateReprogrammingBudgetConfig).toHaveBeenCalledWith({
         efficiency: 0.005,
-        warning_pct: 80,
-        error_pct: 100,
       }),
     );
   });
+
+  it("preserves external reprogramming edits and surfaces reload/overwrite conflict notice (S3/F1)", async () => {
+    const { ReprogrammingSettingsModal } = await import("../src/ReprogrammingSettingsModal");
+    const onSave = vi.fn(async () => {});
+    const onClose = vi.fn();
+
+    const { rerender } = render(
+      <ReprogrammingSettingsModal
+        initialConfig={{ efficiency: 0.5, warning_pct: 80, error_pct: 100 }}
+        busy={false}
+        onSave={onSave}
+        onClose={onClose}
+      />,
+    );
+
+    const modal = screen.getByTestId("reprogramming-settings-modal");
+
+    // 1. While clean, external update syncs seamlessly into the form.
+    rerender(
+      <ReprogrammingSettingsModal
+        initialConfig={{ efficiency: 0.5, warning_pct: 84, error_pct: 100 }}
+        busy={false}
+        onSave={onSave}
+        onClose={onClose}
+      />,
+    );
+    expect((within(modal).getByLabelText(/Warning Threshold/i) as HTMLInputElement).value).toBe("84");
+    expect(screen.queryByTestId("reprogramming-disk-changed-notice")).toBeNull();
+
+    // 2. Edit efficiency locally, then receive external disk change to warning_pct -> notice shown.
+    fireEvent.change(within(modal).getByLabelText(/Transfer Efficiency/i), {
+      target: { value: "0.65" },
+    });
+    rerender(
+      <ReprogrammingSettingsModal
+        initialConfig={{ efficiency: 0.5, warning_pct: 88, error_pct: 100 }}
+        busy={false}
+        onSave={onSave}
+        onClose={onClose}
+      />,
+    );
+    expect(screen.getByTestId("reprogramming-disk-changed-notice")).toBeTruthy();
+    expect((within(modal).getByLabelText(/Transfer Efficiency/i) as HTMLInputElement).value).toBe("0.65");
+    expect((within(modal).getByLabelText(/Warning Threshold/i) as HTMLInputElement).value).toBe("84");
+
+    // 3. Normal Save Settings submits ONLY the field the user modified (does not clobber warning_pct=88).
+    fireEvent.click(within(modal).getByRole("button", { name: /^Save Settings$/i }));
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith({ efficiency: 0.65 }),
+    );
+
+    // 4. Reload from Disk resets draft to latest disk values and clears notice.
+    onSave.mockClear();
+    onClose.mockClear();
+    rerender(
+      <ReprogrammingSettingsModal
+        initialConfig={{ efficiency: 0.5, warning_pct: 90, error_pct: 100 }}
+        busy={false}
+        onSave={onSave}
+        onClose={onClose}
+      />,
+    );
+    fireEvent.click(within(modal).getByRole("button", { name: /Reload from Disk/i }));
+    expect(screen.queryByTestId("reprogramming-disk-changed-notice")).toBeNull();
+    expect((within(modal).getByLabelText(/Transfer Efficiency/i) as HTMLInputElement).value).toBe("0.5");
+    expect((within(modal).getByLabelText(/Warning Threshold/i) as HTMLInputElement).value).toBe("90");
+
+    // 5. Overwrite Disk explicitly submits both user-edited efficiency and form warning_pct over disk change.
+    fireEvent.change(within(modal).getByLabelText(/Transfer Efficiency/i), {
+      target: { value: "0.7" },
+    });
+    rerender(
+      <ReprogrammingSettingsModal
+        initialConfig={{ efficiency: 0.5, warning_pct: 92, error_pct: 100 }}
+        busy={false}
+        onSave={onSave}
+        onClose={onClose}
+      />,
+    );
+    fireEvent.click(within(modal).getByRole("button", { name: /Overwrite Disk/i }));
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith({ efficiency: 0.7, warning_pct: 90 }),
+    );
+  });
+});
+
+it("preserves quoted UDS sessions when editing only a DoIP address", async () => {
+  const bundle = createV2DiagnosticsBundle();
+  const sessions = ['Factory, extended', 'Level "A"'];
+  bundle.model.nodes.find((node) => node.id === "node-ccu")!.diagnostics!.uds = { sessions };
+  const backend = makeBackend(bundle);
+  render(<App backend={backend} />);
+  fireEvent.click(within(await screen.findByTestId("search-results")).getByRole("button", {
+    name: /Central Compute Unit/i,
+  }));
+  fireEvent.change(await screen.findByLabelText(/DoIP Logical Address/i), {
+    target: { value: "0x0102" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  await waitFor(() => expect(backend.patchEntityFields).toHaveBeenCalledWith("node-ccu", [
+    expect.objectContaining({ value: expect.objectContaining({ uds: { sessions } }) }),
+  ]));
 });

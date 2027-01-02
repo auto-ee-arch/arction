@@ -6,15 +6,7 @@ fn round_ms(ms: f64) -> f64 {
 }
 
 fn valid_can_fd_length(bytes: u64) -> u64 {
-    if bytes <= 8 {
-        return bytes.max(1);
-    }
-    for dlc_len in [12, 16, 20, 24, 32, 48, 64] {
-        if bytes <= dlc_len {
-            return dlc_len;
-        }
-    }
-    bytes
+    Frame::next_valid_can_fd_length(bytes)
 }
 
 fn find_bus_entry_node<'a>(
@@ -68,7 +60,14 @@ impl Planner<'_> {
                         start_bit,
                         byte_order: ByteOrder::LittleEndian,
                     });
-                    start_bit += elem.length_bits;
+                    let Some(end_bit) = start_bit.checked_add(elem.length_bits) else {
+                        self.draft.conflict_messages.push(format!(
+                            "DataElement bit offset overflow on Signal '{}'",
+                            iface.id
+                        ));
+                        return iface_pdus;
+                    };
+                    start_bit = end_bit;
                 }
                 let min_bytes = start_bit.div_ceil(8).max(1);
                 let raw_bytes = if unmapped.len() == iface.data_elements.len() {
@@ -182,6 +181,10 @@ impl Planner<'_> {
         bus_nets: &[&Network],
     ) {
         // 2. Draft Frames for uncovered bus segments.
+        let payload: u128 = iface_pdus.iter()
+            .filter_map(|id| self.pdu_lengths.get(id).copied().flatten())
+            .map(u128::from).sum();
+        let (_, peak_hz) = iface.pdu_rate_hz(Some(payload));
         for pdu_id in iface_pdus {
             let Some(Some(pdu_len)) = self.pdu_lengths.get(pdu_id).copied() else {
                 continue;
@@ -219,7 +222,6 @@ impl Planner<'_> {
                                 .can_fd
                                 .as_ref()
                                 .is_none_or(|c| c.data_bitrate_kbps > c.arbitration_bitrate_kbps);
-                        let (_, peak_hz) = iface.pdu_rate_hz(Some(pdu_len));
                         let (send_type, cycle_ms) = if peak_hz > 0.0 {
                             (SendType::Cyclic, Some(round_ms(1000.0 / peak_hz)))
                         } else {
@@ -282,11 +284,11 @@ impl Planner<'_> {
                     network: net.id.clone(),
                     pdu: pdu_id.to_owned(),
                     length_bytes: pdu_len,
-
+                    owner: None,
                     fields,
                 };
                 if matches!(frame.fields, FrameFields::Lin { .. }) {
-                    match lin::PendingLinSlot::new(&frame, iface, net) {
+                    match lin::PendingLinSlot::new(&frame, iface, net, peak_hz) {
                         Ok(slot) => self
                             .pending_lin_slots
                             .entry(net.id.clone())

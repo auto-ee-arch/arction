@@ -42,11 +42,27 @@ export function parseDiagnosticInt(raw: string): number | null {
   return Number.NaN;
 }
 
-function splitCsv(raw: string): string[] {
-  return raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+function formatCsv(values: string[] = []): string {
+  return values.map((value) =>
+    !value || value.trim() !== value || /[,"\r\n]/.test(value)
+      ? '"' + value.replaceAll('"', '""') + '"'
+      : value,
+  ).join(", ");
+}
+
+function splitCsv(raw: string, errors: string[]): string[] {
+  const values: string[] = [];
+  const field = /\s*(?:"((?:[^"]|"")*)"\s*|([^",]*))(?:,|$)/y;
+  while (field.lastIndex < raw.length) {
+    const match = field.exec(raw);
+    if (!match) {
+      errors.push('Quote comma-separated entries containing commas and double embedded quotes.');
+      break;
+    }
+    if (match[1] !== undefined) values.push(match[1].replaceAll('""', '"'));
+    else if (match[2].trim()) values.push(match[2].trim());
+  }
+  return values;
 }
 
 export function emptyNodeDiagnosticsDraft(): NodeDiagnosticsDraft {
@@ -77,7 +93,7 @@ export function encodeNodeDiagnostics(
       diag.doip?.logical_address != null
         ? formatHexId(diag.doip.logical_address)
         : "",
-    doipRoutingActivation: (diag.doip?.routing_activation ?? []).join(", "),
+    doipRoutingActivation: formatCsv(diag.doip?.routing_activation),
     cantpPhysicalRequestId:
       diag.cantp?.physical_request_id != null
         ? formatCanHex(diag.cantp.physical_request_id)
@@ -90,9 +106,9 @@ export function encodeNodeDiagnostics(
       diag.cantp?.response_id != null
         ? formatCanHex(diag.cantp.response_id)
         : "",
-    udsServices: (diag.uds?.services ?? []).join(", "),
-    udsSessions: (diag.uds?.sessions ?? []).join(", "),
-    udsSecurityLevels: (diag.uds?.security_levels ?? []).join(", "),
+    udsServices: formatCsv(diag.uds?.services),
+    udsSessions: formatCsv(diag.uds?.sessions),
+    udsSecurityLevels: formatCsv(diag.uds?.security_levels),
     reprogrammingImageMb:
       diag.reprogramming?.image_mb != null ? String(diag.reprogramming.image_mb) : "",
     reprogrammingMaxTimeMin:
@@ -141,7 +157,7 @@ function parseAndValidateDiagnosticsDraft(
   const result: NodeDiagnostics = { role: draft.role };
 
   const doipAddr = parseDiagnosticInt(draft.doipLogicalAddress);
-  const routingAct = splitCsv(draft.doipRoutingActivation);
+  const routingAct = splitCsv(draft.doipRoutingActivation, errors);
   if (doipAddr !== null) {
     if (Number.isNaN(doipAddr) || doipAddr < 0 || doipAddr > MAX_DOIP_ADDR) {
       errors.push(
@@ -202,9 +218,9 @@ function parseAndValidateDiagnosticsDraft(
     }
   }
 
-  const services = splitCsv(draft.udsServices);
-  const sessions = splitCsv(draft.udsSessions);
-  const securityLevels = splitCsv(draft.udsSecurityLevels);
+  const services = splitCsv(draft.udsServices, errors);
+  const sessions = splitCsv(draft.udsSessions, errors);
+  const securityLevels = splitCsv(draft.udsSecurityLevels, errors);
   if (services.length || sessions.length || securityLevels.length) {
     result.uds = {
       ...(services.length ? { services } : {}),

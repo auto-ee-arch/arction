@@ -279,112 +279,20 @@ pub(super) fn find_entity_by_kind_and_id(
     kind: EntityKind,
     entity_id: &str,
 ) -> Result<LocatedEntity, MutationError> {
-    let found = match kind {
-        EntityKind::Team => {
-            find_in_slice(&project.teams, kind, entity_id, |v| &v.id, EntityRecord::Team)
-        }
-        EntityKind::Domain => find_in_slice(
-            &project.domains,
-            kind,
-            entity_id,
-            |v| &v.id,
-            EntityRecord::Domain,
-        ),
-        EntityKind::LogicalFunction => find_in_slice(
-            &project.functions,
-            kind,
-            entity_id,
-            |v| &v.id,
-            EntityRecord::LogicalFunction,
-        ),
-        EntityKind::Pdu => {
-            find_in_slice(&project.pdus, kind, entity_id, |p| &p.id, EntityRecord::Pdu)
-        }
-        EntityKind::Frame => find_in_slice(
-            &project.frames,
-            kind,
-            entity_id,
-            |p| &p.id,
-            EntityRecord::Frame,
-        ),
-        EntityKind::ScheduleTable => find_in_slice(
-            &project.schedule_tables,
-            kind,
-            entity_id,
-            |p| &p.id,
-            EntityRecord::ScheduleTable,
-        ),
-        EntityKind::SocketConnection => find_in_slice(
-            &project.socket_connections,
-            kind,
-            entity_id,
-            |p| &p.id,
-            EntityRecord::SocketConnection,
-        ),
-        EntityKind::ServiceBinding => find_in_slice(
-            &project.service_bindings,
-            kind,
-            entity_id,
-            |p| &p.id,
-            EntityRecord::ServiceBinding,
-        ),
-        EntityKind::Interface => find_in_slice(
-            &project.interfaces,
-            kind,
-            entity_id,
-            |v| &v.id,
-            EntityRecord::Interface,
-        ),
-        EntityKind::Node => {
-            find_in_slice(&project.nodes, kind, entity_id, |v| &v.id, EntityRecord::Node)
-        }
-        EntityKind::Network => find_in_slice(
-            &project.networks,
-            kind,
-            entity_id,
-            |v| &v.id,
-            EntityRecord::Network,
-        ),
-        EntityKind::Link => {
-            find_in_slice(&project.links, kind, entity_id, |v| &v.id, EntityRecord::Link)
-        }
-        EntityKind::PowerRail => find_in_slice(
-            &project.power_rails,
-            kind,
-            entity_id,
-            |v| &v.id,
-            EntityRecord::PowerRail,
-        ),
-        EntityKind::PowerChannel => find_in_slice(
-            &project.power_channels,
-            kind,
-            entity_id,
-            |v| &v.id,
-            EntityRecord::PowerChannel,
-        ),
-        EntityKind::FunctionAllocation => find_in_slice(
-            &project.function_allocations,
-            kind,
-            entity_id,
-            |v| &v.id,
-            EntityRecord::FunctionAllocation,
-        ),
-        EntityKind::InterfaceRoute => find_in_slice(
-            &project.interface_routes,
-            kind,
-            entity_id,
-            |v| &v.id,
-            EntityRecord::InterfaceRoute,
-        ),
-        EntityKind::DiagnosticRoute => find_in_slice(
-            &project.diagnostic_routes,
-            kind,
-            entity_id,
-            |v| &v.id,
-            EntityRecord::DiagnosticRoute,
-        ),
-    };
-
+    macro_rules! lookup {
+        ($($variant:ident => ($layer:ident, $section:ident, $label:literal)),+ $(,)?) => {
+            match kind {
+                $(EntityKind::$variant => find_in_slice(
+                    &project.$section,
+                    kind,
+                    entity_id,
+                    |item| &item.id,
+                    EntityRecord::$variant,
+                )),+
+            }
+        };
+    }
+    let found = crate::model::for_each_entity!(lookup);
     found.ok_or_else(|| MutationError::EntityNotFound {
         entity_id: entity_id.to_string(),
     })

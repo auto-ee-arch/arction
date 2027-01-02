@@ -152,10 +152,20 @@ pub struct BundleModel {
     pub diagnostic_routes: Vec<BundleOwnedEntity<DiagnosticRoute>>,
 }
 
+/// Trace nodes include nested elements that are not independently editable entities.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TraceKind {
+    DataElement,
+    ComputePartition,
+    #[serde(untagged)]
+    Entity(EntityKind),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct TraceabilityEntry {
     pub entity_id: String,
-    pub kind: EntityKind,
+    pub kind: TraceKind,
     pub layer: EntityLayer,
     pub upstream: Vec<String>,
     pub downstream: Vec<String>,
@@ -185,6 +195,10 @@ pub struct PagesModelBundle {
     pub partition_spans: BTreeMap<String, SourceSpan>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub source_files: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pdu_mapping_bits: BTreeMap<String, Vec<Option<u64>>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub socket_carrier_networks: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unpacked_interfaces: Option<Vec<UnpackedInterface>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -266,7 +280,14 @@ fn build_bundle_from_loaded(
             }
         }
     }
-    let traceability = build_traceability_index(&project, &model.links, &report.budgets);
+    let socket_carrier_networks =
+        derive_socket_carrier_networks(&project, &networks_by_port, &report.budgets);
+    let traceability = build_traceability_index(
+        &project,
+        &model.links,
+        &report.budgets,
+        &socket_carrier_networks,
+    );
 
     let mut data_element_spans = BTreeMap::new();
     for element in project
@@ -277,6 +298,27 @@ fn build_bundle_from_loaded(
         if let Some(span) = element.source_span {
             data_element_spans.entry(element.id.clone()).or_insert(span);
         }
+    }
+
+    let signals = project.signal_index();
+    let mut pdu_mapping_bits: BTreeMap<String, Vec<Option<u64>>> = BTreeMap::new();
+    for p in &project.pdus {
+        if p.item.mappings.is_empty() {
+            continue;
+        }
+        let widths: Vec<Option<u64>> = p
+            .item
+            .mappings
+            .iter()
+            .map(|m| {
+                let target = signals.resolve(m);
+                p.item.effective_mapping_bits(
+                    target.and_then(|t| t.element),
+                    target.map(|t| t.signal),
+                )
+            })
+            .collect();
+        pdu_mapping_bits.insert(p.item.id.clone(), widths);
     }
 
     let mut source_files = BTreeMap::new();
@@ -305,6 +347,8 @@ fn build_bundle_from_loaded(
         inherited_link_ids,
         partition_spans: project.partition_spans,
         data_element_spans,
+        pdu_mapping_bits,
+        socket_carrier_networks,
         source_files,
         unpacked_interfaces,
         resolved_diagnostic_routes: diagnostics_eval.routes,
@@ -963,6 +1007,11 @@ fn build_bundle_model(
     for pdu in &mut pdus {
         pdu.item.domain = signals.pdu_domain(&pdu.item).map(str::to_owned);
     }
+    let node_domains = project.node_domains();
+    let mut diagnostic_routes = build_owned_list(&project.diagnostic_routes, resolved_owners, |r| &r.id);
+    for route in &mut diagnostic_routes {
+        route.item.domain = node_domains.get(route.item.target.as_str()).copied().flatten().map(str::to_owned);
+    }
     BundleModel {
         teams: build_governance_list(&project.teams, |t| &t.id),
         domains: build_governance_list(&project.domains, |d| &d.id),
@@ -992,16 +1041,12 @@ fn build_bundle_model(
             |a| &a.id,
         ),
         interface_routes: build_owned_list(&project.interface_routes, resolved_owners, |r| &r.id),
-        diagnostic_routes: build_owned_list(
-            &project.diagnostic_routes,
-            resolved_owners,
-            |r| &r.id,
-        ),
+        diagnostic_routes,
     }
 }
 
 struct TraceBuilder {
-    kinds: BTreeMap<String, (EntityKind, EntityLayer)>,
+    kinds: BTreeMap<String, (TraceKind, EntityLayer)>,
     upstream: BTreeMap<String, BTreeSet<String>>,
     downstream: BTreeMap<String, BTreeSet<String>>,
     related: BTreeMap<String, BTreeSet<String>>,
@@ -1020,7 +1065,7 @@ impl TraceBuilder {
     fn register(&mut self, id: &str, kind: EntityKind) {
         self.kinds
             .entry(id.to_string())
-            .or_insert((kind, kind.layer()));
+            .or_insert((TraceKind::Entity(kind), kind.layer()));
     }
 
     fn add_directed(&mut self, upstream_id: &str, downstream_id: &str) {
@@ -1090,10 +1135,119 @@ impl TraceBuilder {
     }
 }
 
+fn derive_socket_carrier_networks(
+    project: &LoadedProject,
+    port_networks: &crate::model::PortNetworks<'_>,
+    budgets: &BudgetReport,
+) -> BTreeMap<String, Vec<String>> {
+    if project.socket_connections.is_empty() {
+        return BTreeMap::new();
+    }
+    let signals = project.signal_index();
+    let eth_nets: BTreeMap<_, _> = project
+        .networks
+        .iter()
+        .filter(|n| n.item.is_ethernet())
+        .map(|n| (n.item.id.as_str(), ()))
+        .collect();
+    let links_by_id: BTreeMap<&str, &Link> = project
+        .links
+        .iter()
+        .map(|l| (l.item.id.as_str(), &l.item))
+        .collect();
+    let eth_links = crate::network_budget::classify_ethernet_links(
+        project,
+        &eth_nets,
+        &links_by_id,
+        port_networks,
+    );
+    let topo = crate::network_budget::SocketTopologyContext {
+        links: &links_by_id,
+        bindings: port_networks,
+        eth_links: &eth_links,
+        wires: None,
+    };
+    let pdu_by_id: BTreeMap<&str, &crate::model::Pdu> = project
+        .pdus
+        .iter()
+        .map(|p| (p.item.id.as_str(), &p.item))
+        .collect();
+
+    let mut out = BTreeMap::new();
+    for sc in &project.socket_connections {
+        if let Some(net_id) = sc.item.network.as_deref() {
+            out.insert(sc.item.id.clone(), vec![net_id.to_string()]);
+            continue;
+        }
+        let mut carrier_nets: BTreeSet<&str> = BTreeSet::new();
+        let mut iface_vlans: BTreeSet<u16> = BTreeSet::new();
+        for pdu_id in &sc.item.pdus {
+            let Some(&pdu) = pdu_by_id.get(pdu_id.as_str()) else {
+                continue;
+            };
+            for signal in signals.pdu_interfaces(pdu) {
+                if let Some(vid) = signal.vlan_id {
+                    iface_vlans.insert(vid);
+                }
+                let Some(route) = budgets.network.routes.get(&signal.id) else {
+                    continue;
+                };
+                if route.kind == crate::problems::RouteKind::Unrouted {
+                    continue;
+                }
+                let traversed_nets: BTreeSet<&str> = route
+                    .traversed_networks
+                    .iter()
+                    .map(String::as_str)
+                    .collect();
+                let route_eth_links: BTreeSet<&str> = route
+                    .traversed_links
+                    .iter()
+                    .filter_map(|lid| eth_links.get(lid.as_str()).copied())
+                    .collect();
+                for link_id in crate::network_budget::socket_covered_eth_links(
+                    &sc.item,
+                    signal.vlan_id,
+                    route.vlan_id,
+                    &traversed_nets,
+                    &route_eth_links,
+                    &topo,
+                ) {
+                    if let Some(link) = links_by_id.get(link_id) {
+                        if let Some(net_id) = port_networks.effective(link) {
+                            if eth_nets.contains_key(net_id) {
+                                carrier_nets.insert(net_id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if carrier_nets.is_empty() {
+            let effective_vlan = sc.item.vlan_id.or_else(|| {
+                if iface_vlans.len() == 1 {
+                    iface_vlans.iter().next().copied()
+                } else {
+                    None
+                }
+            });
+            carrier_nets.extend(
+                effective_vlan.and_then(|vid| project.unique_ethernet_network_for_vlan(vid)),
+            );
+        }
+        out.insert(
+            sc.item.id.clone(),
+            carrier_nets.into_iter().map(str::to_string).collect(),
+        );
+    }
+    out
+}
+
 fn build_traceability_index(
     project: &LoadedProject,
     links: &[BundleOwnedEntity<Link>],
     budgets: &BudgetReport,
+    socket_carrier_networks: &BTreeMap<String, Vec<String>>,
 ) -> BTreeMap<String, TraceabilityEntry> {
     let mut tb = TraceBuilder::new();
 
@@ -1102,9 +1256,21 @@ fn build_traceability_index(
     }
     for s in &project.interfaces {
         tb.register(&s.item.id, EntityKind::Interface);
+        for element in &s.item.data_elements {
+            tb.kinds
+                .entry(element.id.clone())
+                .or_insert((TraceKind::DataElement, EntityLayer::Logical));
+            tb.add_directed(&element.id, &s.item.id);
+        }
     }
     for s in &project.nodes {
         tb.register(&s.item.id, EntityKind::Node);
+        for part in &s.item.partitions {
+            tb.kinds
+                .entry(part.id.clone())
+                .or_insert((TraceKind::ComputePartition, EntityLayer::Physical));
+            tb.add_directed(&s.item.id, &part.id);
+        }
     }
     for s in &project.networks {
         tb.register(&s.item.id, EntityKind::Network);
@@ -1129,13 +1295,16 @@ fn build_traceability_index(
     }
 
     // Bottom-up communication carrier dependencies (ADR 0016):
-    // Network -> ScheduleTable -> Frame / SocketConnection -> PDU -> Interface
+    // Network -> ScheduleTable -> Frame / SocketConnection -> PDU -> [DataElement ->] Interface
     let signals = project.signal_index();
     for pdu in &project.pdus {
         tb.register(&pdu.item.id, EntityKind::Pdu);
         for mapping in &pdu.item.mappings {
             if let Some(target) = signals.resolve(mapping) {
-                tb.add_directed(&pdu.item.id, &target.signal.id);
+                tb.add_directed(
+                    &pdu.item.id,
+                    mapping.element.as_ref().unwrap_or(&target.signal.id),
+                );
             }
         }
     }
@@ -1162,71 +1331,37 @@ fn build_traceability_index(
         .filter(|n| n.item.is_ethernet())
         .map(|n| n.item.id.as_str())
         .collect();
-    let pdu_by_id: BTreeMap<&str, &crate::model::Pdu> = project
-        .pdus
-        .iter()
-        .map(|p| (p.item.id.as_str(), &p.item))
-        .collect();
-    let resolve_ethernet_carriers =
-        |explicit_net: Option<&str>, iface_ids: &[&str], effective_vlan: Option<u16>| -> Vec<String> {
-            if let Some(net_id) = explicit_net {
-                return vec![net_id.to_string()];
-            }
-            let mut carrier_nets = BTreeSet::new();
-            for &iface_id in iface_ids {
-                if let Some(route) = budgets.network.routes.get(iface_id) {
-                    for net_id in &route.traversed_networks {
-                        if eth_nets.contains(net_id.as_str()) {
-                            carrier_nets.insert(net_id.as_str());
-                        }
-                    }
-                }
-            }
-            if carrier_nets.is_empty() {
-                if let Some(vid) = effective_vlan {
-                    let matches: Vec<&str> = project
-                        .networks
-                        .iter()
-                        .filter(|n| {
-                            n.item.is_ethernet()
-                                && n.item
-                                    .ethernet
-                                    .as_ref()
-                                    .is_some_and(|eth| eth.vlans.iter().any(|v| v.id == vid))
-                        })
-                        .map(|n| n.item.id.as_str())
-                        .collect();
-                    if matches.len() == 1 {
-                        carrier_nets.insert(matches[0]);
-                    }
-                }
-            }
-            carrier_nets.into_iter().map(str::to_string).collect()
-        };
-
-    for sc in &project.socket_connections {
-        tb.register(&sc.item.id, EntityKind::SocketConnection);
-        let mut iface_ids = Vec::new();
-        let mut iface_vlans = BTreeSet::new();
-        for pdu_id in &sc.item.pdus {
-            if let Some(pdu) = pdu_by_id.get(pdu_id.as_str()) {
-                for signal in signals.pdu_interfaces(pdu) {
-                    iface_ids.push(signal.id.as_str());
-                    if let Some(vid) = signal.vlan_id {
-                        iface_vlans.insert(vid);
+    let resolve_ethernet_carriers = |explicit_net: Option<&str>,
+                                     iface_ids: &[&str],
+                                     effective_vlan: Option<u16>|
+     -> Vec<String> {
+        if let Some(net_id) = explicit_net {
+            return vec![net_id.to_string()];
+        }
+        let mut carrier_nets = BTreeSet::new();
+        for &iface_id in iface_ids {
+            if let Some(route) = budgets.network.routes.get(iface_id) {
+                for net_id in &route.traversed_networks {
+                    if eth_nets.contains(net_id.as_str()) {
+                        carrier_nets.insert(net_id.as_str());
                     }
                 }
             }
         }
-        let effective_vlan = sc.item.vlan_id.or_else(|| {
-            if iface_vlans.len() == 1 {
-                iface_vlans.iter().next().copied()
-            } else {
-                None
+        if carrier_nets.is_empty() {
+            carrier_nets.extend(
+                effective_vlan.and_then(|vid| project.unique_ethernet_network_for_vlan(vid)),
+            );
+        }
+        carrier_nets.into_iter().map(str::to_string).collect()
+    };
+
+    for sc in &project.socket_connections {
+        tb.register(&sc.item.id, EntityKind::SocketConnection);
+        if let Some(nets) = socket_carrier_networks.get(&sc.item.id) {
+            for net_id in nets {
+                tb.add_directed(net_id, &sc.item.id);
             }
-        });
-        for net_id in resolve_ethernet_carriers(sc.item.network.as_deref(), &iface_ids, effective_vlan) {
-            tb.add_directed(&net_id, &sc.item.id);
         }
         for pdu_id in &sc.item.pdus {
             tb.add_directed(&sc.item.id, pdu_id);
@@ -1304,10 +1439,15 @@ fn build_traceability_index(
         }
     }
 
-    // Compute hosting: Node -> LogicalFunction (and FunctionAllocation relations)
+    // Compute hosting: Node -> optional ComputePartition -> LogicalFunction
     for s in &project.function_allocations {
         let alloc = &s.item;
-        tb.add_directed(&alloc.node, &alloc.function);
+        if let Some(partition) = &alloc.partition {
+            tb.add_directed(partition, &alloc.function);
+            tb.add_related(&alloc.id, partition);
+        } else {
+            tb.add_directed(&alloc.node, &alloc.function);
+        }
         tb.add_related(&alloc.id, &alloc.node);
         tb.add_related(&alloc.id, &alloc.function);
     }

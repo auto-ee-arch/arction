@@ -11,6 +11,14 @@ use crate::ownership::{OwnerResolutionIssue, OwnerResolver};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MANIFEST_FILENAME: &str = "arction.yaml";
+pub(crate) const V2_ONLY_RULES: &[&str] = &[
+    "unpacked_interface",
+    "partially_packed",
+    "udp_fragmentation",
+    "reprogramming_budget_warning",
+    "reprogramming_budget_exceeded",
+];
+
 pub const CONFIGURABLE_RULES: &[&str] = &[
     "unowned_element",
     "domain_missing_default_owner",
@@ -43,7 +51,9 @@ pub struct ValidationOutput {
 }
 
 pub fn validate_project(project: &LoadedProject) -> ValidationOutput {
-    let budget = if project.interfaces.iter().any(|i| i.item.tsn_stream.is_some()) {
+    let budget = if project.interfaces.iter().any(|i| i.item.tsn_stream.is_some())
+        || !project.frames.is_empty()
+    {
         crate::network_budget::evaluate_network_budget(project).report
     } else {
         Default::default()
@@ -57,7 +67,7 @@ pub(crate) fn validate_with_budget(
 ) -> ValidationOutput {
     let mut problems = Vec::new();
     validate_manifest(project, &mut problems);
-    communication::validate(project, &mut problems);
+    communication::validate(project, budget, &mut problems);
     validate_ids(project, &mut problems);
     validate_names_and_handles(project, &mut problems);
     let networks = project.port_networks();
@@ -234,14 +244,19 @@ fn validate_manifest(project: &LoadedProject, problems: &mut Vec<Problem>) {
         }
     }
 
+    let supported: Vec<_> = CONFIGURABLE_RULES
+        .iter()
+        .copied()
+        .filter(|rule| project.manifest.supports_v2_packing() || !V2_ONLY_RULES.contains(rule))
+        .collect();
     for rule_name in project.manifest.rules.keys() {
-        if !CONFIGURABLE_RULES.contains(&rule_name.as_str()) {
+        if !supported.contains(&rule_name.as_str()) {
             problems.push(Problem {
                 code: "unknown_rule_code".to_string(),
                 severity: Severity::Error,
                 message: format!(
                     "unknown or non-configurable rule '{rule_name}' in {MANIFEST_FILENAME} (supported: {})",
-                    CONFIGURABLE_RULES.join(", ")
+                    supported.join(", ")
                 ),
                 file: Some(MANIFEST_FILENAME.to_string()),
                 line: None,
@@ -1351,6 +1366,28 @@ fn validate_references(
                 p.item.domain.as_deref(),
             );
         }
+        for f in &project.frames {
+            check_owner_and_domain_refs(
+                problems,
+                &team_ids,
+                &domain_ids,
+                ProblemSite::from_sourced(f),
+                &f.item.id,
+                f.item.owner.as_deref(),
+                None,
+            );
+        }
+        for t in &project.schedule_tables {
+            check_owner_and_domain_refs(
+                problems,
+                &team_ids,
+                &domain_ids,
+                ProblemSite::from_sourced(t),
+                &t.item.id,
+                t.item.owner.as_deref(),
+                None,
+            );
+        }
         for s in &project.socket_connections {
             check_owner_and_domain_refs(
                 problems,
@@ -1838,6 +1875,28 @@ fn resolve_and_validate_owners(
     project: &LoadedProject,
     problems: &mut Vec<Problem>,
 ) -> BTreeMap<String, String> {
+    let mut check_domain = |id: &str, file: &str, line, declared: Option<&str>, inherited: Option<&str>| {
+        if declared.is_some() && declared != inherited {
+            problems.push(Problem {
+                code: "ignored_ownership_domain".into(),
+                severity: Severity::Warning,
+                message: format!("'{id}' ignores conflicting legacy domain for ownership. Set owner to override inheritance."),
+                file: Some(file.into()),
+                line,
+                entity_id: Some(id.into()),
+            });
+        }
+    };
+    let signals = project.signal_index();
+    for pdu in &project.pdus {
+        check_domain(&pdu.item.id, &pdu.file, pdu.span.map(|s| s.start_line),
+            pdu.item.domain.as_deref(), signals.pdu_domain(&pdu.item));
+    }
+    let node_domains = project.node_domains();
+    for route in &project.diagnostic_routes {
+        check_domain(&route.item.id, &route.file, route.span.map(|s| s.start_line),
+            route.item.domain.as_deref(), node_domains.get(route.item.target.as_str()).copied().flatten());
+    }
     let resolver = OwnerResolver::from_project(project);
     let mut resolved = BTreeMap::new();
 

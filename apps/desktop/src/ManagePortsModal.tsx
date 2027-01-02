@@ -159,11 +159,13 @@ export function ManagePortsModal({
       phy: batchForm.phy,
       maxBandwidthMbps: batchForm.maxBandwidthMbps,
     });
+    if (!added) return setError("Port index exceeds the safe integer range. Choose a lower start index.");
     commitPortList([...draftPorts, ...added]);
   };
 
   const handleDuplicate = (index: number) => {
     const cloned = duplicatePort(draftPorts, draftPorts[index]);
+    if (!cloned) return setError("Port index exceeds the safe integer range. Choose another prefix.");
     commitPortList([
       ...draftPorts.slice(0, index + 1),
       cloned,

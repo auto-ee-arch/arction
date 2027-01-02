@@ -252,6 +252,10 @@ fn manifest_schema() -> Value {
         }
     });
 
+    let v2_only: serde_json::Map<_, _> = crate::validator::V2_ONLY_RULES
+        .iter()
+        .map(|&name| (name.to_owned(), json!(false)))
+        .collect();
     let mut rules_properties = serde_json::Map::new();
     for rule in CONFIGURABLE_RULES {
         rules_properties.insert(
@@ -272,6 +276,13 @@ fn manifest_schema() -> Value {
         "type": "object",
         "additionalProperties": false,
         "required": ["schema_version"],
+        "if": { "properties": { "schema_version": { "const": 1 } } },
+        "then": {
+            "properties": {
+                "rules": { "type": "object", "properties": v2_only },
+                "budgets": { "type": "object", "properties": { "reprogramming": false } }
+            }
+        },
         "properties": {
             "schema_version": {
                 "type": "integer",
@@ -1001,13 +1012,14 @@ fn communication_schema() -> Value {
                     "can_id":{"type":"integer","minimum":0,"maximum":536870911},
                     "id_format":{"enum":["standard","extended"]},
                     "fd":{"type":"boolean"},"brs":{"type":"boolean"},
-                    "length_bytes":{"type":"integer","enum":[0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64]},
+                    "length_bytes":{"type":"integer","enum":crate::model::CAN_FD_DLC_LENGTHS},
                     "send_type":{"enum":["cyclic","event","mixed"]},
-                    "cycle_ms":{"type":"number","exclusiveMinimum":0}
+                    "cycle_ms":{"type":"number","exclusiveMinimum":0},
+                    "owner":{"$ref":"#/definitions/SlugId"}
                 },
                 "allOf":[
                     {"if":{"properties":{"id_format":{"const":"standard"}}},"then":{"properties":{"can_id":{"type":"integer","maximum":2047}}}},
-                    {"if":{"properties":{"fd":{"const":false}}},"then":{"properties":{"brs":{"const":false},"length_bytes":{"type":"integer","maximum":8}}}},
+                    {"if":{"properties":{"fd":{"const":false}}},"then":{"properties":{"brs":{"const":false},"length_bytes":{"type":"integer","maximum":crate::model::CAN_CLASSIC_MAX_LENGTH_BYTES}}}},
                     {"if":{"properties":{"send_type":{"enum":["cyclic","mixed"]}}},"then":{"properties":{"cycle_ms":true},"required":["cycle_ms"]}}
                 ]
             },
@@ -1019,7 +1031,8 @@ fn communication_schema() -> Value {
                     "network":{"$ref":"#/definitions/SlugId"},"pdu":{"$ref":"#/definitions/SlugId"},
                     "publisher":{"$ref":"#/definitions/SlugId"},
                     "frame_id":{"type":"integer","minimum":0,"maximum":63},
-                    "length_bytes":{"type":"integer","minimum":1,"maximum":8}
+                    "length_bytes":{"type":"integer","minimum":1,"maximum":8},
+                    "owner":{"$ref":"#/definitions/SlugId"}
                 }
             },
             "ScheduleTable":{
@@ -1027,6 +1040,7 @@ fn communication_schema() -> Value {
                 "properties":{
                     "id":{"$ref":"#/definitions/SlugId"},"name":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},
                     "network":{"$ref":"#/definitions/SlugId"},
+                    "owner":{"$ref":"#/definitions/SlugId"},
                     "slots":{"type":"array","minItems":1,"items":{
                         "type":"object","additionalProperties":false,"required":["frame","delay_ms"],
                         "properties":{"frame":{"$ref":"#/definitions/SlugId"},"delay_ms":{"type":"number","exclusiveMinimum":0}}
@@ -1038,7 +1052,7 @@ fn communication_schema() -> Value {
                 "required":["id","name","length_kind"],
                 "properties":{
                     "id":{"$ref":"#/definitions/SlugId"},"name":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},
-                    "owner":{"$ref":"#/definitions/SlugId"},"domain":{"$ref":"#/definitions/SlugId"},
+                    "owner":{"$ref":"#/definitions/SlugId"},"domain":{"$ref":"#/definitions/SlugId","description":"Legacy field. Ownership follows the producer Domain unless owner is set."},
                     "length_kind":{"enum":["fixed","variable"]},
                     "length_bytes":{"type":"integer","minimum":1},
                     "max_length_bytes":{"type":"integer","minimum":1},
@@ -1071,6 +1085,9 @@ fn communication_schema() -> Value {
                     {"const":"dynamic"}
                 ],
                 "description":"Fixed L4 port (1..65535) or 'dynamic' for client/sender endpoints."
+            },
+            "Listener":{
+                "type":"object","properties":{"l4_port":{"type":"integer"}}
             },
             "SocketEndpoint":{
                 "type":"object","additionalProperties":false,
@@ -1106,7 +1123,15 @@ fn communication_schema() -> Value {
                     "owner":{"$ref":"#/definitions/SlugId"}
                 },
                 "allOf":[
-                    {"if":{"properties":{"protocol":{"const":"udp"}}},"then":{"properties":{"tcp":false}}}
+                    {"if":{"properties":{"protocol":{"const":"udp"}}},"then":{"properties":{"tcp":false}}},
+                    {
+                        "if":{"properties":{
+                            "protocol":{"const":"tcp"},
+                            "tcp":{"type":"object","properties":{"role":{"const":"server"}}}
+                        }},
+                        "then":{"properties":{"provider":{"$ref":"#/definitions/Listener"}}},
+                        "else":{"properties":{"consumers":{"type":"array","items":{"$ref":"#/definitions/Listener"}}}}
+                    }
                 ]
             },
             "ServiceEndpoint": service_endpoint_def(),
@@ -1145,7 +1170,7 @@ fn someip_sd_def() -> Value {
         "properties":{
             "multicast_ip":{"type":"string","minLength":1,"pattern":NON_EMPTY_TEXT_PATTERN},
             "port":{"type":"integer","minimum":1,"maximum":65535},
-            "ttl_s":{"type":"integer","minimum":0},
+            "ttl_s":{"type":"integer","minimum":0,"maximum":4294967295u64},
             "initial_delay_ms":{"type":"number","minimum":0.0},
             "cyclic_offer_ms":{"type":"number","exclusiveMinimum":0.0}
         }
@@ -1244,7 +1269,7 @@ fn dds_qos_def() -> Value {
             "reliability":{"type":"string","enum":crate::model::DdsReliability::VARIANTS},
             "durability":{"type":"string","enum":crate::model::DdsDurability::VARIANTS},
             "history":{"type":"string","enum":crate::model::DdsHistory::VARIANTS},
-            "depth":{"type":"integer","minimum":1},
+            "depth":{"type":"integer","minimum":1,"maximum":4294967295u64},
             "deadline_ms":{"type":"number","exclusiveMinimum":0.0},
             "latency_budget_ms":{"type":"number","minimum":0.0}
         }
@@ -1300,7 +1325,7 @@ fn service_binding_def() -> Value {
             "network":{"$ref":"#/definitions/SlugId"},
             "vlan_id":vlan_id_def(),
             "priority":pcp_def(),
-            "provider":{"$ref":"#/definitions/ServiceEndpoint"},
+            "provider":{"allOf":[{"$ref":"#/definitions/ServiceEndpoint"},{"$ref":"#/definitions/Listener"}]},
             "consumers":{"type":"array","minItems":1,"items":{"$ref":"#/definitions/ServiceEndpoint"}},
             "someip":{"$ref":"#/definitions/SomeIpConfig"},
             "dds":{"$ref":"#/definitions/DdsConfig"},
@@ -1730,7 +1755,7 @@ fn allocations_schema() -> Value {
                     },
                     "domain": {
                         "$ref": "#/definitions/SlugId",
-                        "description": "Optional Domain ID overriding the target Node's Domain for Owner inheritance."
+                        "description": "Legacy field. Ownership follows the target Node's Domain unless owner is set."
                     },
                     "owner": {
                         "$ref": "#/definitions/SlugId",

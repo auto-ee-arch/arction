@@ -370,10 +370,15 @@ fn build_pages_emits_deterministic_model_json_with_layers_owners_budgets_traceab
         .as_array()
         .unwrap()
         .contains(&serde_json::json!("if-objects")));
-    assert!(fn_perc_trace["upstream"]
-        .as_array()
-        .unwrap()
-        .contains(&serde_json::json!("node-ccu")));
+    let part = &doc["traceability"]["part-adas"];
+    assert_eq!(part["kind"], "compute_partition");
+    assert_eq!(part["layer"], "physical");
+    assert_eq!(part["upstream"], serde_json::json!(["node-ccu"]));
+    assert_eq!(part["downstream"], serde_json::json!(["fn-perception"]));
+    assert!(part["related"].as_array().unwrap().contains(&serde_json::json!("alloc-perception")));
+    let hosts = fn_perc_trace["upstream"].as_array().unwrap();
+    assert!(hosts.contains(&serde_json::json!("part-adas")));
+    assert!(!hosts.contains(&serde_json::json!("node-ccu")));
 
     let rail_trace = &doc["traceability"]["rail-12v"];
     assert!(rail_trace["downstream"]

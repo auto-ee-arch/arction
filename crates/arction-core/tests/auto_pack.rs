@@ -1613,3 +1613,184 @@ fn independent_link_with_no_matching_vlan_catalog_does_not_panic() {
     assert_eq!(plan.ordered_interface_ids, vec!["if-test"]);
     assert!(!dir.path().join("communication/auto-pack.yaml").exists());
 }
+
+#[test]
+fn suggest_pack_avoids_derived_diagnostic_cantp_can_ids() {
+    // Reproduce F6: existing frame uses 0x105; next free CAN ID would be 0x106,
+    // which is occupied by node-target's derived UDS CAN-TP physical_request_id.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_file(root, "arction.yaml", "schema_version: 2\n");
+    write_file(
+        root,
+        "teams.yaml",
+        "teams:\n  - {id: team-adas, name: ADAS}\ndomains:\n  - {id: domain-adas, name: ADAS, default_owner: team-adas}\n",
+    );
+    write_file(
+        root,
+        "physical/nodes/nodes.yaml",
+        concat!(
+            "nodes:\n",
+            "  - id: node-tester\n",
+            "    name: Tester\n",
+            "    kind: ecu\n",
+            "    domain: domain-adas\n",
+            "    diagnostics:\n",
+            "      role: tester\n",
+            "      cantp: {physical_request_id: 0x700, functional_request_id: 0x7DF, response_id: 0x708}\n",
+            "  - id: node-radar\n",
+            "    name: Radar\n",
+            "    kind: sensor\n",
+            "    domain: domain-adas\n",
+            "    diagnostics:\n",
+            "      role: node\n",
+            "      cantp: {physical_request_id: 0x106, response_id: 0x10E}\n",
+            "  - id: node-zcu\n",
+            "    name: ZCU\n",
+            "    kind: ecu\n",
+            "    domain: domain-adas\n",
+        ),
+    );
+    write_file(
+        root,
+        "physical/networks/can.yaml",
+        concat!(
+            "networks:\n",
+            "  - id: net-can\n",
+            "    name: Front CAN-FD\n",
+            "    technology: can_fd\n",
+            "    max_bandwidth_mbps: 5.0\n",
+            "    can_fd: {arbitration_bitrate_kbps: 500, data_bitrate_kbps: 5000}\n",
+            "    domain: domain-adas\n",
+            "links:\n",
+            "  - {id: link-tester, name: Tester Tap, from_node: node-tester, network: net-can, max_bandwidth_mbps: 5.0, domain: domain-adas}\n",
+            "  - {id: link-radar, name: Radar Tap, from_node: node-radar, network: net-can, max_bandwidth_mbps: 5.0, domain: domain-adas}\n",
+            "  - {id: link-zcu, name: ZCU Tap, from_node: node-zcu, network: net-can, max_bandwidth_mbps: 5.0, domain: domain-adas}\n",
+        ),
+    );
+    write_file(
+        root,
+        "logical/signals.yaml",
+        concat!(
+            "functions:\n",
+            "  - {id: fn-radar, name: Radar, domain: domain-adas}\n",
+            "  - {id: fn-zcu, name: ZCU, domain: domain-adas}\n",
+            "interfaces:\n",
+            "  - {id: if-existing, name: Existing, kind: signal, domain: domain-adas, producer: fn-radar, consumers: [fn-zcu], payload_bytes: 8, rate_hz: 20}\n",
+            "  - {id: if-new, name: New, kind: signal, domain: domain-adas, producer: fn-zcu, consumers: [fn-radar], payload_bytes: 8, rate_hz: 20}\n",
+        ),
+    );
+    write_file(
+        root,
+        "allocations/alloc.yaml",
+        concat!(
+            "function_allocations:\n",
+            "  - {id: alloc-radar, function: fn-radar, node: node-radar, domain: domain-adas}\n",
+            "  - {id: alloc-zcu, function: fn-zcu, node: node-zcu, domain: domain-adas}\n",
+        ),
+    );
+    write_file(
+        root,
+        "communication/existing.yaml",
+        concat!(
+            "pdus:\n",
+            "  - id: pdu-existing\n",
+            "    name: Existing PDU\n",
+            "    length_kind: fixed\n",
+            "    length_bytes: 8\n",
+            "    mappings:\n",
+            "      - {interface: if-existing, start_bit: 0, byte_order: little_endian}\n",
+            "frames:\n",
+            "  - id: frame-existing\n",
+            "    name: Existing Frame\n",
+            "    network: net-can\n",
+            "    pdu: pdu-existing\n",
+            "    length_bytes: 8\n",
+            "    can_id: 0x105\n",
+            "    id_format: standard\n",
+            "    fd: true\n",
+            "    brs: true\n",
+            "    send_type: cyclic\n",
+            "    cycle_ms: 50\n",
+            "    transmitter: node-radar\n",
+        ),
+    );
+
+    let plan = suggest_pack(root, &PackOptions::default()).expect("suggest_pack");
+    assert!(
+        !plan.has_conflicts,
+        "auto-pack must avoid diagnostic CAN-TP ID 0x106 without conflicts, got: {:?}",
+        plan.conflict_messages
+    );
+    let assigned_id = plan
+        .draft_yaml
+        .lines()
+        .find(|l| l.trim_start().starts_with("can_id:"))
+        .expect("drafted frame must have can_id");
+    assert!(
+        !assigned_id.contains("262") && !assigned_id.contains("0x106"),
+        "auto-pack must skip diagnostic CAN-TP ID 0x106 (262), got: {assigned_id}"
+    );
+}
+
+#[test]
+fn extending_a_switched_route_reuses_the_producer_and_keeps_the_existing_socket() {
+    let dir = two_node_project("", r#"  - {id: trunk, name: Trunk, ethernet: {}, from_node: node-sensor, to_node: sw, max_bandwidth_mbps: 1000, domain: domain-adas}
+  - {id: branch, name: Branch, ethernet: {}, from_node: sw, to_node: node-zcu, max_bandwidth_mbps: 1000, domain: domain-adas}
+  - {id: extra, name: Extra, ethernet: {}, from_node: sw, to_node: rear, max_bandwidth_mbps: 1000, domain: domain-adas}"#, 16, 20);
+    let root = dir.path();
+    write_file(root, "physical/nodes/more.yaml", "nodes:
+  - {id: sw, name: Switch, kind: switch, domain: domain-adas}
+  - {id: rear, name: Rear, kind: ecu, domain: domain-adas}
+");
+    let options = PackOptions::default();
+    apply_pack(root, &options).unwrap();
+    write_file(root, "logical/extra.yaml", "functions: [{id: rx, name: Receiver, domain: domain-adas}]");
+    write_file(root, "allocations/extra.yaml", "function_allocations: [{id: alloc-rx, function: rx, node: rear, domain: domain-adas}]");
+    let logical = root.join("logical/signals.yaml");
+    fs::write(&logical, fs::read_to_string(&logical).unwrap().replace("[fn-zcu-a]", "[fn-zcu-a, rx]")).unwrap();
+    let plan = suggest_pack(root, &options).unwrap();
+    assert!(!plan.has_conflicts, "{:?}", plan.conflict_messages);
+    let draft: arction_core::model::CommunicationFile = serde_yaml_ng::from_str(&plan.draft_yaml).unwrap();
+    assert_eq!(draft.socket_connections.len(), 1);
+    let next = &draft.socket_connections[0];
+    assert_eq!(next.provider.node, "node-sensor");
+    assert_eq!(next.consumers.len(), 1);
+    assert_eq!(next.consumers[0].node, "rear");
+    apply_pack(root, &options).unwrap();
+    let again = suggest_pack(root, &options).unwrap();
+    assert!(!again.has_conflicts && again.entities.is_empty() && again.remaining_unpacked.is_empty());
+}
+
+fn split_fixed_project(network: &str) -> TempDir {
+    let dir = two_node_project(network, TAPS, 8, 20);
+    let path = dir.path().join("logical/signals.yaml");
+    fs::write(&path, fs::read_to_string(&path).unwrap().replace("payload_bytes: 8\n    rate_hz: 20", "avg_mbps: 0.0032
+    peak_mbps: 0.0032
+    data_elements:
+      - {id: first, name: First, type: uint, length_bits: 32}
+      - {id: second, name: Second, type: uint, length_bits: 32}")).unwrap();
+    write_file(dir.path(), "communication/pdus.yaml", "pdus:
+  - {id: one, name: One, length_kind: fixed, length_bytes: 4, mappings: [{element: first, start_bit: 0, byte_order: little_endian}]}
+  - {id: two, name: Two, length_kind: fixed, length_bytes: 4, mappings: [{element: second, start_bit: 0, byte_order: little_endian}]}
+");
+    dir
+}
+
+#[test]
+fn split_fixed_auto_pack_can_uses_the_combined_period() {
+    let dir = split_fixed_project(&LIN.replace("technology: lin", "technology: can").replace("0.0192", "1.0"));
+    let plan = suggest_pack(dir.path(), &PackOptions::default()).unwrap();
+    assert!(!plan.has_conflicts, "{:?} {:?}", plan.conflict_messages, check_project(dir.path()).problems);
+    assert_eq!(plan.draft_yaml.matches("cycle_ms: 20").count(), 2, "{}", plan.draft_yaml);
+}
+
+#[test]
+fn split_fixed_auto_pack_lin_fits_both_frames_in_one_period() {
+    let dir = split_fixed_project(LIN);
+    let plan = suggest_pack(dir.path(), &PackOptions::default()).unwrap();
+    let draft: arction_core::model::CommunicationFile = serde_yaml_ng::from_str(&plan.draft_yaml).unwrap();
+    assert_eq!(draft.schedule_tables.len(), 1);
+    assert_eq!(draft.schedule_tables[0].slots.len(), 2);
+    assert!(!plan.has_conflicts, "{:?}", plan.conflict_messages);
+}

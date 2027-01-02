@@ -1,5 +1,5 @@
 import { MarkerType, Position, type Edge, type Node } from "@xyflow/react";
-import { formatComputeDemand } from "./format";
+import { formatComputeDemand, formatTraffic } from "./format";
 import { layoutLayeredElkGraph } from "./layeredElkLayout";
 import type { DynamicHandleSpec, RoutePoint } from "./orthogonalRouting";
 import {
@@ -103,8 +103,7 @@ function formatCompactLogicalLabel(
     return `${kindTag} · intra-node`;
   }
   if (peakMbps !== undefined && peakMbps > 0) {
-    const rate = peakMbps;
-    return `${kindTag} · ${rate} Mbps`;
+    return `${kindTag} · ${formatTraffic(peakMbps)}`;
   }
   return kindTag;
 }

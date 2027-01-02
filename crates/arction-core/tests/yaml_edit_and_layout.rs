@@ -2202,3 +2202,273 @@ fn mutations_and_layout_writes_replace_files_atomically_and_leave_no_temp_files(
         }
     }
 }
+
+#[test]
+fn link_allowed_vlans_empty_list_preserves_deny_all_semantics_distinct_from_omission() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(root, "arction.yaml", "schema_version: 1\n");
+    write_file(
+        root,
+        "teams.yaml",
+        concat!(
+            "teams:\n",
+            "  - id: team-net\n",
+            "    name: Network\n",
+            "    github_team: \"@org/net\"\n",
+            "domains:\n",
+            "  - id: domain-net\n",
+            "    name: Network\n",
+            "    default_owner: team-net\n",
+        ),
+    );
+    write_file(
+        root,
+        "logical/net.yaml",
+        concat!(
+            "functions:\n",
+            "  - id: fn-a\n",
+            "    name: A\n",
+            "    domain: domain-net\n",
+            "  - id: fn-b\n",
+            "    name: B\n",
+            "    domain: domain-net\n",
+            "interfaces:\n",
+            "  - id: if-v10\n",
+            "    name: VLAN 10 Flow\n",
+            "    kind: signal\n",
+            "    domain: domain-net\n",
+            "    producer: fn-a\n",
+            "    consumers: [fn-b]\n",
+            "    vlan_id: 10\n",
+            "    payload_bytes: 8\n",
+            "    rate_hz: 10\n",
+        ),
+    );
+    write_file(
+        root,
+        "physical/nodes/nodes.yaml",
+        concat!(
+            "nodes:\n",
+            "  - id: node-a\n",
+            "    name: Node A\n",
+            "    kind: ecu\n",
+            "    domain: domain-net\n",
+            "  - id: node-b\n",
+            "    name: Node B\n",
+            "    kind: ecu\n",
+            "    domain: domain-net\n",
+        ),
+    );
+    write_file(
+        root,
+        "physical/networks/nets.yaml",
+        concat!(
+            "networks:\n",
+            "  - id: net-eth\n",
+            "    name: Ethernet\n",
+            "    technology: ethernet\n",
+            "    topology: switched\n",
+            "    max_bandwidth_mbps: 1000\n",
+            "    domain: domain-net\n",
+            "    ethernet:\n",
+            "      vlans:\n",
+            "        - id: 10\n",
+            "          name: Control\n",
+            "links:\n",
+            "  - id: link-ab\n",
+            "    name: A to B\n",
+            "    from_node: node-a\n",
+            "    to_node: node-b\n",
+            "    network: net-eth\n",
+            "    max_bandwidth_mbps: 1000\n",
+            "    domain: domain-net\n",
+            "    ethernet:\n",
+            "      allowed_vlans: [10] # keep comment\n",
+            "      queues:\n",
+            "        - id: 3\n",
+            "          name: ctrl\n",
+        ),
+    );
+    write_file(
+        root,
+        "allocations/alloc.yaml",
+        concat!(
+            "function_allocations:\n",
+            "  - id: alloc-a\n",
+            "    function: fn-a\n",
+            "    node: node-a\n",
+            "    domain: domain-net\n",
+            "  - id: alloc-b\n",
+            "    function: fn-b\n",
+            "    node: node-b\n",
+            "    domain: domain-net\n",
+        ),
+    );
+
+    let baseline_check = check_project(root);
+    assert_eq!(
+        baseline_check.status,
+        CheckStatus::Ok,
+        "baseline problems: {:?}",
+        baseline_check.problems
+    );
+
+    // 1. Clearing allowed_vlans to [] while keeping queues must write `allowed_vlans: []`
+    //    (deny all VLANs), NOT remove the field (unrestricted).
+    patch_entity(
+        root,
+        "link-ab",
+        &[FieldPatch::set(
+            ["ethernet"],
+            serde_json::json!({
+                "allowed_vlans": [],
+                "queues": [{ "id": 3, "name": "ctrl" }]
+            }),
+        )
+        .unwrap()],
+    )
+    .expect("patch allowed_vlans to empty list");
+
+    let raw = fs::read_to_string(root.join("physical/networks/nets.yaml")).unwrap();
+    assert!(
+        raw.contains("allowed_vlans: []"),
+        "expected explicit empty list in YAML:\n{raw}"
+    );
+    let reloaded = load_project(root).project.expect("reload project");
+    assert_eq!(
+        reloaded.links[0]
+            .item
+            .ethernet
+            .as_ref()
+            .and_then(|e| e.allowed_vlans.as_ref()),
+        Some(&vec![]),
+        "reloaded allowed_vlans must be Some([])"
+    );
+    let check_denied = check_project(root);
+    assert!(
+        check_denied
+            .problems
+            .iter()
+            .any(|p| p.code == "vlan_unreachable" || p.code == "undeclared_vlan"),
+        "empty allowed_vlans must deny VLAN 10, got: {:?}",
+        check_denied.problems
+    );
+
+    // 2. Omitting allowed_vlans removes the field and restores unrestricted semantics.
+    patch_entity(
+        root,
+        "link-ab",
+        &[FieldPatch::set(
+            ["ethernet"],
+            serde_json::json!({
+                "queues": [{ "id": 3, "name": "ctrl" }]
+            }),
+        )
+        .unwrap()],
+    )
+    .expect("patch ethernet removing allowed_vlans");
+
+    let raw_unrestricted = fs::read_to_string(root.join("physical/networks/nets.yaml")).unwrap();
+    assert!(
+        !raw_unrestricted.contains("allowed_vlans"),
+        "omitting allowed_vlans should remove the key:\n{raw_unrestricted}"
+    );
+    let reloaded_unrestricted = load_project(root).project.expect("reload project");
+    assert_eq!(
+        reloaded_unrestricted.links[0]
+            .item
+            .ethernet
+            .as_ref()
+            .and_then(|e| e.allowed_vlans.as_ref()),
+        None
+    );
+    let baseline_check = check_project(root);
+    assert_eq!(
+        baseline_check.status,
+        CheckStatus::Ok,
+        "baseline problems: {:?}",
+        baseline_check.problems
+    );
+
+    // 3. Adding allowed_vlans: [] to an existing ethernet block (where it was previously omitted)
+    //    must write `allowed_vlans: []` and deny VLAN 10 again.
+    patch_entity(
+        root,
+        "link-ab",
+        &[FieldPatch::set(
+            ["ethernet"],
+            serde_json::json!({
+                "allowed_vlans": [],
+                "queues": [{ "id": 3, "name": "ctrl" }]
+            }),
+        )
+        .unwrap()],
+    )
+    .expect("add empty allowed_vlans");
+    let raw_re_added = fs::read_to_string(root.join("physical/networks/nets.yaml")).unwrap();
+    assert!(
+        raw_re_added.contains("allowed_vlans: []"),
+        "adding empty allowed_vlans must persist:\n{raw_re_added}"
+    );
+    let reloaded_re_added = load_project(root).project.expect("reload");
+    assert_eq!(
+        reloaded_re_added.links[0]
+            .item
+            .ethernet
+            .as_ref()
+            .and_then(|e| e.allowed_vlans.as_ref()),
+        Some(&vec![])
+    );
+
+    // 4. Creating a new Link with allowed_vlans: Some(vec![]) must also preserve `allowed_vlans: []`.
+    let mut denied_link = reloaded_re_added.links[0].item.clone();
+    denied_link.id = "link-ab-2".to_string();
+    denied_link.name = "A to B Denied".to_string();
+    denied_link.ethernet = Some(arction_core::model::LinkEthernet {
+        allowed_vlans: Some(vec![]),
+        queues: vec![],
+    });
+    create_entity(
+        root,
+        "physical/networks/nets.yaml",
+        &EntityRecord::Link(denied_link),
+    )
+    .expect("create link with empty allowed_vlans");
+    let reloaded_created = load_project(root).project.expect("reload after create");
+    let created = reloaded_created
+        .links
+        .iter()
+        .find(|l| l.item.id == "link-ab-2")
+        .expect("find created link");
+    assert_eq!(
+        created.item.ethernet.as_ref().and_then(|e| e.allowed_vlans.as_ref()),
+        Some(&vec![])
+    );
+}
+
+#[test]
+fn patch_flow_entity_keeps_inline_comments_and_siblings() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_file(root, "arction.yaml", "schema_version: 2\n");
+    let file = "logical/functions.yaml";
+    let before = "functions: [\n  {id: fn-a, name: Alpha}, # target\n  {id: fn-b, name: Beta} # sibling\n]\n";
+    write_file(root, file, before);
+    patch_entity(root, "fn-a", &[FieldPatch::set(["name"], "New").unwrap()]).unwrap();
+    let after = fs::read_to_string(root.join(file)).unwrap();
+    assert_eq!(after, before.replace("Alpha", "New"));
+}
+
+#[test]
+fn delete_flow_entity_keeps_other_entities_comments() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_file(root, "arction.yaml", "schema_version: 2\n");
+    let file = "logical/functions.yaml";
+    write_file(root, file, "functions: [\n  {id: fn-a, name: Alpha}, # keep\n  {id: fn-b, name: Beta}\n]\n");
+    delete_entity(root, "fn-b").unwrap();
+    let after = fs::read_to_string(root.join(file)).unwrap();
+    assert!(after.contains("{id: fn-a, name: Alpha}, # keep"), "{after}");
+}

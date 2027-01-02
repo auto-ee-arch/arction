@@ -1,3 +1,4 @@
+import { ProblemPills } from "./ProblemPills";
 import { formatCanHex, formatHexId } from "./serviceFormat";
 import type {
   DerivedDiagnosticCanRow,
@@ -76,28 +77,7 @@ export function diagnosticNodeMatchesNetwork(
   ) {
     return true;
   }
-  return links.some(
-    (l) => l.network === netId && (l.from_node === node.id || l.to_node === node.id),
-  );
-}
-
-function ProblemPills({ problems }: { problems: Problem[] }) {
-  if (!problems.length) {
-    return <span className="arction-matrix-pill arction-matrix-pill--ok">OK</span>;
-  }
-  return (
-    <div className="arction-matrix-problems">
-      {problems.map((p, i) => (
-        <span
-          key={`${p.code}:${i}`}
-          title={p.message}
-          className={`arction-matrix-pill arction-matrix-pill--${p.severity === "error" ? "err" : "warn"}`}
-        >
-          {p.code}
-        </span>
-      ))}
-    </div>
-  );
+  return false;
 }
 
 export interface DiagnosticsMatrixTabProps {
@@ -188,10 +168,14 @@ export function DiagnosticsMatrixTab({
     return collected;
   }
 
+  const scopedRoutes = activeNetwork
+    ? resolvedDiagRoutes.filter((r) => r.traversed_networks.includes(activeNetwork))
+    : resolvedDiagRoutes;
+
   function diagnosticNodeRow(node: NodeEntity) {
     const diag = node.diagnostics!;
-    const nodeRoutes = resolvedDiagRoutes.filter((r) => r.target === node.id);
-    const testerTargets = resolvedDiagRoutes.filter((r) => r.tester === node.id);
+    const nodeRoutes = scopedRoutes.filter((r) => r.target === node.id);
+    const testerTargets = scopedRoutes.filter((r) => r.tester === node.id);
     const representedRouteIds = new Set(
       nodeRoutes.map((r) => r.route_id).filter((id): id is string => Boolean(id)),
     );
@@ -277,7 +261,7 @@ export function DiagnosticsMatrixTab({
         </td>
         <td>
           {diag.role === "tester" ? (
-            <span>Initiator ({testerTargets.length} targets)</span>
+            <span>Initiator ({testerTargets.length} {testerTargets.length === 1 ? "target" : "targets"})</span>
           ) : nodeRoutes.length || extraExplicitRoutes.length ? (
             <>
               {nodeRoutes.map((r, idx) => (

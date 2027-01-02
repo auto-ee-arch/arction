@@ -867,3 +867,70 @@ budgets:
         report.problems
     );
 }
+
+#[test]
+fn patch_reprogramming_budget_only_writes_specified_changed_fields_and_preserves_external_edits() {
+    let dir = tempdir().unwrap();
+    write_project(
+        dir.path(),
+        r#"schema_version: 2
+budgets:
+  reprogramming:
+    efficiency: 0.5 # keep efficiency comment
+    warning_pct: 84.0 # external edit
+"#,
+        BASE_NODES,
+        BASE_NETWORKS,
+        "diagnostic_routes: []\n",
+    );
+
+    // Patching only `efficiency` must NOT remove `warning_pct: 84.0` and must NOT materialize
+    // omitted default `error_pct`.
+    patch_manifest_reprogramming_budget(
+        dir.path(),
+        &ReprogrammingBudgetConfig {
+            efficiency: Some(0.65),
+            warning_pct: None,
+            error_pct: None,
+        },
+    )
+    .expect("patch only efficiency");
+
+    let raw = fs::read_to_string(dir.path().join("arction.yaml")).unwrap();
+    assert!(
+        raw.contains("efficiency: 0.65 # keep efficiency comment"),
+        "efficiency should update in place:\n{raw}"
+    );
+    assert!(
+        raw.contains("warning_pct: 84.0 # external edit"),
+        "untouched warning_pct must be preserved:\n{raw}"
+    );
+    assert!(
+        !raw.contains("error_pct"),
+        "omitted default error_pct must not be materialized:\n{raw}"
+    );
+
+    // Partial patch that violates merged thresholds (warning_pct > default error_pct 100.0) fails.
+    let err = patch_manifest_reprogramming_budget(
+        dir.path(),
+        &ReprogrammingBudgetConfig {
+            efficiency: None,
+            warning_pct: Some(120.0),
+            error_pct: None,
+        },
+    );
+    assert!(err.is_err(), "warning_pct=120 > default error_pct=100 must fail");
+
+    // Re-patching with the same value is a no-op (file unchanged).
+    let before = fs::read_to_string(dir.path().join("arction.yaml")).unwrap();
+    patch_manifest_reprogramming_budget(
+        dir.path(),
+        &ReprogrammingBudgetConfig {
+            efficiency: Some(0.65),
+            warning_pct: None,
+            error_pct: None,
+        },
+    )
+    .expect("noop patch");
+    assert_eq!(fs::read_to_string(dir.path().join("arction.yaml")).unwrap(), before);
+}

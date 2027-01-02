@@ -1,12 +1,12 @@
 use super::*;
 
-fn uncovered_eth_components<'a>(
-    uncovered_links: &BTreeSet<&'a str>,
+fn ethernet_components<'a>(
+    route_links: &BTreeSet<&'a str>,
     links_by_id: &BTreeMap<&'a str, &'a Link>,
     port_networks: &PortNetworks<'a>,
 ) -> Vec<(Option<&'a str>, BTreeSet<&'a str>)> {
     let mut incident_links: BTreeMap<SegVertex<'a>, Vec<&'a str>> = BTreeMap::new();
-    for &lid in uncovered_links {
+    for &lid in route_links {
         if let Some(vertices) = links_by_id.get(lid).and_then(|link| segment_vertices(link)) {
             for vertex in vertices {
                 incident_links.entry(vertex).or_default().push(lid);
@@ -18,7 +18,7 @@ fn uncovered_eth_components<'a>(
     let mut seen_links: BTreeSet<&'a str> = BTreeSet::new();
     // Seed named-network links first so unattached-network p2p links (effective == None)
     // merge into their adjacent Ethernet Network segment rather than splitting it.
-    let mut ordered_seeds: Vec<&'a str> = uncovered_links.iter().copied().collect();
+    let mut ordered_seeds: Vec<&'a str> = route_links.iter().copied().collect();
     ordered_seeds.sort_by_key(|lid| {
         let net = links_by_id
             .get(lid)
@@ -86,18 +86,31 @@ impl Planner<'_> {
             links: &self.links_by_id,
             bindings: &self.port_networks,
             eth_links: &self.eth_links,
+            wires: None,
         };
+        let route_links = route.traversed_links.iter()
+            .filter_map(|id| self.eth_links.get(id.as_str()).copied())
+            .collect();
         for pdu_id in iface_pdus {
-            let uncovered_eth = self.coverage.uncovered_eth_links(pdu_id, route, &topo);
+            let uncovered_eth = self.coverage.uncovered_eth_links(
+                pdu_id,
+                producer_node,
+                iface.vlan_id,
+                route,
+                &topo,
+            );
             if uncovered_eth.is_empty() {
                 continue;
             }
 
             let components =
-                uncovered_eth_components(&uncovered_eth, &self.links_by_id, &self.port_networks);
+                ethernet_components(&route_links, &self.links_by_id, &self.port_networks);
             let vlan_id = iface.vlan_id.or(route.vlan_id);
 
             for (comp_net, comp_links) in components {
+                if comp_links.is_disjoint(&uncovered_eth) {
+                    continue;
+                }
                 let mut comp_nodes: BTreeSet<&str> = BTreeSet::new();
                 for &lid in &comp_links {
                     if let Some(link) = self.links_by_id.get(lid) {
@@ -139,7 +152,9 @@ impl Planner<'_> {
                         route,
                         &self.links_by_id,
                     ) {
-                        if ep_node != sock_provider_node {
+                        if crate::network_budget::segment_links_between(
+                            sock_provider_node, ep_node, &comp_links, &self.links_by_id,
+                        ).is_some_and(|path| !path.is_disjoint(&uncovered_eth)) {
                             sock_consumer_nodes.insert(ep_node);
                         }
                     }

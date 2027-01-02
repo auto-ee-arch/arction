@@ -30,24 +30,22 @@ pub enum MatrixExportFormat {
 }
 
 impl MatrixExportFormat {
-    pub const fn as_str(self) -> &'static str {
+    const fn metadata(self) -> (&'static str, &'static str) {
         match self {
-            Self::Csv => "csv",
-            Self::Xlsx => "xlsx",
-            Self::Html => "html",
-            Self::Dbc => "dbc",
-            Self::Ldf => "ldf",
+            Self::Csv => ("csv", "communication-matrix.csv"),
+            Self::Xlsx => ("xlsx", "communication-matrix.xlsx"),
+            Self::Html => ("html", "communication-matrix.html"),
+            Self::Dbc => ("dbc", "communication-matrix.dbc"),
+            Self::Ldf => ("ldf", "communication-matrix.ldf"),
         }
     }
 
+    pub const fn as_str(self) -> &'static str {
+        self.metadata().0
+    }
+
     pub const fn default_filename(self) -> &'static str {
-        match self {
-            Self::Csv => "communication-matrix.csv",
-            Self::Xlsx => "communication-matrix.xlsx",
-            Self::Html => "communication-matrix.html",
-            Self::Dbc => "communication-matrix.dbc",
-            Self::Ldf => "communication-matrix.ldf",
-        }
+        self.metadata().1
     }
 }
 
@@ -461,6 +459,28 @@ struct DerivationContext<'a> {
 }
 
 impl<'a> DerivationContext<'a> {
+    fn carrier_vlan(
+        &self,
+        network: Option<&str>,
+        explicit: Option<u16>,
+        iface: Option<&str>,
+    ) -> String {
+        let route = iface.and_then(|id| self.bundle.budgets.network.routes.get(id));
+        let vlan = explicit
+            .or_else(|| iface.and_then(|id| self.interfaces.get(id)?.vlan_id))
+            .or_else(|| route?.vlan_id);
+        let net = network.or_else(|| {
+            let mut candidates = route?.traversed_networks.iter().filter(|id| {
+                self.networks
+                    .get(id.as_str())
+                    .is_some_and(|n| n.is_ethernet())
+            });
+            let first = candidates.next()?;
+            candidates.next().is_none().then_some(first.as_str())
+        });
+        format_vlan(net, vlan, &self.networks)
+    }
+
     fn new(bundle: &'a PagesModelBundle, active_net: Option<&'a str>) -> Self {
         let model = &bundle.model;
         let pdus = model
@@ -672,6 +692,7 @@ fn derive_can_rows(ctx: &DerivationContext<'_>) -> Vec<CanMatrixRow> {
                 mapping,
                 elem,
                 sig,
+                pdu,
                 Some(frame.item.length_bytes),
             );
             can_rows.push(CanMatrixRow {
@@ -685,7 +706,7 @@ fn derive_can_rows(ctx: &DerivationContext<'_>) -> Vec<CanMatrixRow> {
                 .to_string(),
                 bus_type: if *fd { "CAN-FD" } else { "CAN" }.to_string(),
                 brs: *brs,
-                dlc: can_dlc(frame.item.length_bytes),
+                dlc: crate::model::Frame::can_dlc_code(frame.item.length_bytes),
                 length_bytes: frame.item.length_bytes,
                 send_type: match send_type {
                     SendType::Cyclic => "cyclic",
@@ -760,6 +781,7 @@ fn derive_lin_rows(
                 mapping,
                 elem,
                 sig,
+                pdu,
                 Some(frame.item.length_bytes),
             );
             lin_rows.push(LinMatrixRow {
@@ -793,7 +815,14 @@ fn derive_socket_rows(ctx: &DerivationContext<'_>) -> Vec<SocketMatrixRow> {
         .socket_connections
         .iter()
         .filter(|sc| {
-            socket_matches_network(&sc.item, ctx.active_net, &ctx.pdus, &ctx.elements, ctx.bundle)
+            socket_matches_network(
+                &sc.item,
+                ctx.active_net,
+                &ctx.networks,
+                &ctx.pdus,
+                &ctx.elements,
+                ctx.bundle,
+            )
         })
         .collect();
     sockets.sort_by(|a, b| {
@@ -813,7 +842,12 @@ fn derive_socket_rows(ctx: &DerivationContext<'_>) -> Vec<SocketMatrixRow> {
     for sc_ent in sockets {
         let sc = &sc_ent.item;
         let owner = sc_ent.resolved_owner.clone().unwrap_or_default();
-        let vlan = format_vlan(sc.network.as_deref(), sc.vlan_id, &ctx.networks);
+        let network = sc.network.as_deref().or_else(|| {
+            match ctx.bundle.socket_carrier_networks.get(&sc.id)?.as_slice() {
+                [id] => Some(id.as_str()),
+                _ => None,
+            }
+        });
         let provider = format_socket_endpoint(&sc.provider);
         let consumers: Vec<String> = sc.consumers.iter().map(format_socket_endpoint).collect();
         let tcp_role = sc
@@ -861,6 +895,7 @@ fn derive_socket_rows(ctx: &DerivationContext<'_>) -> Vec<SocketMatrixRow> {
                     mapping,
                     elem,
                     sig,
+                    pdu,
                     pdu.and_then(|p| p.length_bytes),
                 );
                 let bandwidth_mbps = sig
@@ -871,7 +906,7 @@ fn derive_socket_rows(ctx: &DerivationContext<'_>) -> Vec<SocketMatrixRow> {
                     socket_name: sc.name.clone(),
                     protocol: protocol.clone(),
                     network: sc.network.clone().unwrap_or_default(),
-                    vlan: vlan.clone(),
+                    vlan: ctx.carrier_vlan(network, sc.vlan_id, sig.map(|s| s.id.as_str())),
                     priority: sc.priority,
                     provider: provider.clone(),
                     consumers: consumers.clone(),
@@ -923,7 +958,7 @@ fn derive_someip_rows(ctx: &DerivationContext<'_>) -> Vec<SomeIpMatrixRow> {
     for sb_ent in someip_bindings {
         let sb = &sb_ent.item;
         let owner = sb_ent.resolved_owner.clone().unwrap_or_default();
-        let vlan = format_vlan(sb.network.as_deref(), sb.vlan_id, &ctx.networks);
+        let vlan = ctx.carrier_vlan(sb.network.as_deref(), sb.vlan_id, Some(&sb.interface));
         let provider = format_service_endpoint(&sb.provider);
         let consumers: Vec<String> = sb.consumers.iter().map(format_service_endpoint).collect();
         let Some(cfg) = sb.someip.as_ref() else {
@@ -946,6 +981,8 @@ fn derive_someip_rows(ctx: &DerivationContext<'_>) -> Vec<SomeIpMatrixRow> {
                     } else {
                         parts.push(ip.to_string());
                     }
+                } else if let Some(port) = sd.port {
+                    parts.push(format!("port {port}"));
                 }
                 if let Some(ttl) = sd.ttl_s {
                     parts.push(format!("TTL {ttl}s"));
@@ -1099,7 +1136,7 @@ fn derive_dds_rows(ctx: &DerivationContext<'_>) -> Vec<DdsMatrixRow> {
     for sb_ent in dds_bindings {
         let sb = &sb_ent.item;
         let owner = sb_ent.resolved_owner.clone().unwrap_or_default();
-        let vlan = format_vlan(sb.network.as_deref(), sb.vlan_id, &ctx.networks);
+        let vlan = ctx.carrier_vlan(sb.network.as_deref(), sb.vlan_id, Some(&sb.interface));
         let provider = format_service_endpoint(&sb.provider);
         let consumers: Vec<String> = sb.consumers.iter().map(format_service_endpoint).collect();
         let Some(cfg) = sb.dds.as_ref() else {
@@ -1387,11 +1424,6 @@ pub(crate) fn format_id_name(id: &str, name: &str) -> String {
     }
 }
 
-fn can_dlc(bytes: u64) -> Option<u8> {
-    const TABLE: [u64; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64];
-    TABLE.iter().position(|&b| b == bytes).map(|i| i as u8)
-}
-
 fn byte_order_str(order: ByteOrder) -> &'static str {
     match order {
         ByteOrder::LittleEndian => "little_endian",
@@ -1403,10 +1435,12 @@ fn build_mapped_signal_fields(
     mapping: Option<&SignalMapping>,
     elem: Option<&DataElement>,
     sig: Option<&Interface>,
+    pdu: Option<&Pdu>,
     fallback_len_bytes: Option<u64>,
 ) -> MappedSignalFields {
     let length_bits = mapping.and_then(|_| {
-        elem.map(|e| e.length_bits)
+        pdu.and_then(|p| p.effective_mapping_bits(elem, sig))
+            .or_else(|| elem.map(|e| e.length_bits))
             .or_else(|| sig.and_then(|s| s.payload_bytes).map(|b| b * 8))
             .or_else(|| fallback_len_bytes.map(|b| b * 8))
     });
@@ -1543,6 +1577,7 @@ fn format_signal_consumers(sig: Option<&Interface>, hosts: &BTreeMap<&str, &str>
 fn socket_matches_network(
     sc: &SocketConnection,
     active_net: Option<&str>,
+    networks: &BTreeMap<&str, &Network>,
     pdus: &BTreeMap<&str, &Pdu>,
     elements: &BTreeMap<&str, (&Interface, &DataElement)>,
     bundle: &PagesModelBundle,
@@ -1552,6 +1587,12 @@ fn socket_matches_network(
     };
     if let Some(declared) = sc.network.as_deref() {
         return declared == net_id;
+    }
+    if let Some(carriers) = bundle.socket_carrier_networks.get(&sc.id) {
+        return carriers.iter().any(|n| n == net_id);
+    }
+    if !networks.get(net_id).is_some_and(|n| n.is_ethernet()) {
+        return false;
     }
     for pdu_id in &sc.pdus {
         if let Some(pdu) = pdus.get(pdu_id.as_str()) {

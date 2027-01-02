@@ -982,7 +982,7 @@ fn read_write_project_file_and_self_write_suppression_prevent_reload_loops_while
         invoke_ipc(
             &webview,
             "write_project_file",
-            json!({
+            json!({ "expectedContent": original_yaml,
                 "relPath": "logical/adas.yaml",
                 "content": "functions:\n  - id: [unclosed\n"
             }),
@@ -1001,7 +1001,7 @@ fn read_write_project_file_and_self_write_suppression_prevent_reload_loops_while
     let write_res = invoke_ipc(
         &webview,
         "write_project_file",
-        json!({
+        json!({ "expectedContent": original_yaml,
             "relPath": "logical/adas.yaml",
             "content": edited_yaml
         }),
@@ -1352,7 +1352,7 @@ fn snapshot_discovers_actual_layout_files_including_yml_and_custom_stems() {
     let written = invoke_ipc(
         &webview,
         "write_project_file",
-        json!({
+        json!({ "expectedContent": read["content"],
             "relPath": ".arction/views/custom-logical.layout.yaml",
             "content": updated_content
         }),
@@ -1401,7 +1401,7 @@ fn write_project_file_validates_manifest_and_layouts_before_committing_atomicall
         invoke_ipc(
             &webview,
             "write_project_file",
-            json!({ "relPath": "arction.yaml", "content": "schema_version: 99\n" }),
+            json!({ "expectedContent": original_manifest, "relPath": "arction.yaml", "content": "schema_version: 99\n" }),
         )
         .expect_err("invalid manifest must be rejected"),
     )
@@ -1414,7 +1414,7 @@ fn write_project_file_validates_manifest_and_layouts_before_committing_atomicall
         invoke_ipc(
             &webview,
             "write_project_file",
-            json!({
+            json!({ "expectedContent": original_layout,
                 "relPath": ".arction/views/logical.layout.yaml",
                 "content": "view: logical\nnodes:\n  fn-perception:\n    x: 10\n    y: 20\n    width: -1\n"
             }),
@@ -1444,7 +1444,7 @@ fn write_project_file_validates_manifest_and_layouts_before_committing_atomicall
     invoke_ipc(
         &webview,
         "write_project_file",
-        json!({
+        json!({ "expectedContent": original_layout,
             "relPath": ".arction/views/logical.layout.yaml",
             "content": "view: logical\nnodes:\n  fn-perception:\n    x: 33\n    y: 44\n"
         }),
@@ -3816,4 +3816,25 @@ fn export_matrix_writes_csv_xlsx_and_html_and_rejects_yaml_writeback() {
     assert_eq!(fs::read_to_string(&comm_path).unwrap(), comm_yaml);
 
     let _ = invoke_ipc(&webview, "close_project", json!({}));
+}
+
+#[test]
+fn yaml_save_checks_loaded_bytes_before_watcher_notification() {
+    let tmp = create_temp_project(true);
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(&webview, "open_project", json!({ "path": tmp.path() })).unwrap();
+    let path = "logical/adas.yaml";
+    let original = invoke_ipc(&webview, "read_project_file", json!({ "relPath": path })).unwrap();
+    let content = original["content"].as_str().unwrap();
+    let external = format!("# External\n{content}");
+    let draft = format!("# Draft\n{content}");
+    fs::write(tmp.path().join(path), &external).unwrap();
+    let save = |overwrite| invoke_ipc(&webview, "write_project_file", json!({
+        "relPath": path, "content": draft, "expectedContent": content, "overwrite": overwrite
+    }));
+    let conflict = save(false).expect_err("ordinary save must preserve external edits");
+    assert_eq!(conflict["code"], "file_conflict");
+    assert_eq!(fs::read_to_string(tmp.path().join(path)).unwrap(), external);
+    save(true).unwrap();
+    assert_eq!(fs::read_to_string(tmp.path().join(path)).unwrap(), draft);
 }

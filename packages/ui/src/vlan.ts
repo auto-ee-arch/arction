@@ -1,5 +1,5 @@
 import { isEthernetNetwork } from "./types";
-import type { LinkEntity, NetworkEntity, PagesModelBundle, PortEthernet } from "./types";
+import type { LinkEntity, NetworkEntity, PagesModelBundle, PortEthernet, ServiceBinding, SocketConnection } from "./types";
 
 export function boundNetwork(links: LinkEntity[], node: string, port: string) {
   return links.find(l => l.network && (
@@ -125,4 +125,55 @@ export function ethernetHighlight(
     }
   }
   return {nodes, links, ports};
+}
+
+export function resolveEffectiveSocketVlan(
+  bundle: PagesModelBundle,
+  explicitVlan: number | undefined,
+  pduIds: string[],
+): number | undefined {
+  if (explicitVlan != null) return explicitVlan;
+  const pduById = new Map((bundle.model.pdus ?? []).map((p) => [p.id, p]));
+  const ifaceById = new Map(bundle.model.interfaces.map((i) => [i.id, i]));
+  const elementToIface = new Map(
+    bundle.model.interfaces.flatMap((i) =>
+      (i.data_elements ?? []).map((de) => [de.id, i] as const),
+    ),
+  );
+  const vlans = new Set<number>();
+  for (const pduId of pduIds) {
+    const pdu = pduById.get(pduId);
+    for (const m of pdu?.mappings ?? []) {
+      const iface = m.element
+        ? elementToIface.get(m.element)
+        : m.interface
+          ? ifaceById.get(m.interface)
+          : undefined;
+      if (!iface) continue;
+      const vid = iface.vlan_id ?? bundle.budgets.network.routes[iface.id]?.vlan_id;
+      if (vid != null) vlans.add(vid);
+    }
+  }
+  return vlans.size === 1 ? [...vlans][0] : undefined;
+}
+
+export function carrierVlanLabel(
+  bundle: PagesModelBundle,
+  carrier: SocketConnection | ServiceBinding,
+): string | undefined {
+  const routes = bundle.budgets.network.routes;
+  const isSocket = "pdus" in carrier;
+  const vid = isSocket
+    ? resolveEffectiveSocketVlan(bundle, carrier.vlan_id ?? undefined, carrier.pdus)
+    : carrier.vlan_id ?? bundle.model.interfaces.find(i => i.id === carrier.interface)?.vlan_id
+      ?? routes[carrier.interface]?.vlan_id;
+  if (vid == null) return undefined;
+  const candidates = isSocket
+    ? bundle.socket_carrier_networks?.[carrier.id]
+    : routes[carrier.interface]?.traversed_networks;
+  const nets = bundle.model.networks.filter(n => carrier.network
+    ? n.id === carrier.network
+    : candidates?.includes(n.id) && isEthernetNetwork(n));
+  const vlan = nets.length === 1 ? nets[0].ethernet?.vlans.find(v => v.id === vid) : undefined;
+  return formatVlanWithSubnet(vlan, vid);
 }

@@ -1,3 +1,4 @@
+import { formatDesktopError } from "./ipc";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Annotation,
@@ -36,7 +37,7 @@ export interface YamlSourcePaneProps {
   jumpRequest?: number;
   onToggleExpanded: () => void;
   onReadFile: (relPath: string) => Promise<string>;
-  onSaveFile: (relPath: string, content: string) => Promise<void>;
+  onSaveFile: (relPath: string, content: string, expectedContent: string, overwrite: boolean) => Promise<void>;
 }
 
 const ProgrammaticSync = Annotation.define<boolean>();
@@ -205,6 +206,10 @@ export function YamlSourcePane({
   const editorHostRef = useRef<HTMLDivElement | null>(null);
   const editorViewRef = useRef<EditorView | null>(null);
   const savedContentRef = useRef<string>("");
+  const sourceText = useCallback((state: EditorState) => {
+    const separator = savedContentRef.current.includes("\r\n") ? "\r\n" : "\n";
+    return state.doc.sliceString(0, state.doc.length, separator);
+  }, []);
   const loadedFileRef = useRef<string | null>(null);
   const isDirtyRef = useRef<boolean>(false);
   const activeFileRef = useRef<string>(activeFile);
@@ -241,32 +246,65 @@ export function YamlSourcePane({
     });
   }, []);
 
+  const createEditorState = useCallback((doc: string) => EditorState.create({
+    doc,
+    extensions: [
+      lineNumbers(),
+      highlightActiveLineGutter(),
+      highlightActiveLine(),
+      history(),
+      yaml(),
+      syntaxHighlighting(arctionYamlHighlightStyle),
+      arctionEditorTheme,
+      entitySpanHighlightField,
+      keymap.of([
+        {
+          key: "Mod-s",
+          run: () => {
+            void handleSaveRef.current();
+            return true;
+          },
+        },
+        ...defaultKeymap,
+        ...historyKeymap,
+      ]),
+      EditorView.updateListener.of((update) => {
+        if (!update.docChanged) return;
+        if (
+          update.transactions.every((tr) => tr.annotation(ProgrammaticSync))
+        ) {
+          return;
+        }
+        const nextText = sourceText(update.state);
+        const dirty = nextText !== savedContentRef.current;
+        isDirtyRef.current = dirty;
+        setIsDirty(dirty);
+        setStatusMessage(null);
+      }),
+    ],
+  }), [sourceText]);
+
   const loadFileIntoEditor = useCallback(
     async (relPath: string) => {
       const seq = ++loadSeqRef.current;
       setLoadingFile(true);
       setErrorMessage(null);
-      setDiskChangedNotice(false);
       setSwitchWarning(null);
       try {
         const content = await onReadFile(relPath);
         if (seq !== loadSeqRef.current) return;
         if (isDirtyRef.current) {
-          setDiskChangedNotice(true);
+          setDiskChangedNotice(content !== savedContentRef.current);
           return;
         }
+        setDiskChangedNotice(false);
+        draftRef.current = null;
         savedContentRef.current = content;
         loadedFileRef.current = relPath;
         setIsDirty(false);
         const view = editorViewRef.current;
         if (view) {
-          const currentDoc = view.state.doc.toString();
-          if (currentDoc !== content) {
-            view.dispatch({
-              changes: { from: 0, to: currentDoc.length, insert: content },
-              annotations: ProgrammaticSync.of(true),
-            });
-          }
+          view.setState(createEditorState(content));
           applyHighlightAndScroll(highlightRef.current);
         }
       } catch (err: unknown) {
@@ -278,31 +316,36 @@ export function YamlSourcePane({
         }
       }
     },
-    [onReadFile, applyHighlightAndScroll],
+    [onReadFile, applyHighlightAndScroll, createEditorState],
   );
 
-  const handleSave = useCallback(async () => {
+  const handleSave = useCallback(async (overwrite = false) => {
+    if (diskChangedNotice && !overwrite) return;
     const view = editorViewRef.current;
     if (!view || saving || !isDirtyRef.current || loadedFileRef.current !== activeFileRef.current) return;
     const fileToSave = activeFileRef.current;
-    const content = view.state.doc.toString();
+    const content = sourceText(view.state);
     setSaving(true);
     setErrorMessage(null);
     setStatusMessage(null);
     try {
-      await onSaveFile(fileToSave, content);
+      await onSaveFile(fileToSave, content, savedContentRef.current, overwrite);
       savedContentRef.current = content;
-      isDirtyRef.current = (editorViewRef.current?.state.doc.toString() ?? draftRef.current ?? content) !== content;
+      isDirtyRef.current = (editorViewRef.current ? sourceText(editorViewRef.current.state) : draftRef.current ?? content) !== content;
       setIsDirty(isDirtyRef.current);
       setDiskChangedNotice(false);
       setSwitchWarning(null);
       setStatusMessage(`Saved ${fileToSave}`);
     } catch (err: unknown) {
-      setErrorMessage(err instanceof Error ? err.message : String(err));
+      if (err && typeof err === "object" && "code" in err && err.code === "file_conflict") {
+        setDiskChangedNotice(true);
+      } else {
+        setErrorMessage(formatDesktopError(err).message);
+      }
     } finally {
       setSaving(false);
     }
-  }, [onSaveFile, saving]);
+  }, [onSaveFile, saving, sourceText, diskChangedNotice]);
 
   const handleSaveRef = useRef(handleSave);
   useEffect(() => {
@@ -316,53 +359,17 @@ export function YamlSourcePane({
     }
 
     const view = new EditorView({
-      state: EditorState.create({
-        doc: draftRef.current ?? savedContentRef.current,
-        extensions: [
-          lineNumbers(),
-          highlightActiveLineGutter(),
-          highlightActiveLine(),
-          history(),
-          yaml(),
-          syntaxHighlighting(arctionYamlHighlightStyle),
-          arctionEditorTheme,
-          entitySpanHighlightField,
-          keymap.of([
-            {
-              key: "Mod-s",
-              run: () => {
-                void handleSaveRef.current();
-                return true;
-              },
-            },
-            ...defaultKeymap,
-            ...historyKeymap,
-          ]),
-          EditorView.updateListener.of((update) => {
-            if (!update.docChanged) return;
-            if (
-              update.transactions.every((tr) => tr.annotation(ProgrammaticSync))
-            ) {
-              return;
-            }
-            const nextText = update.state.doc.toString();
-            const dirty = nextText !== savedContentRef.current;
-            isDirtyRef.current = dirty;
-            setIsDirty(dirty);
-            setStatusMessage(null);
-          }),
-        ],
-      }),
+      state: createEditorState(draftRef.current ?? savedContentRef.current),
       parent: editorHostRef.current,
     });
 
     editorViewRef.current = view;
     return () => {
-      draftRef.current = isDirtyRef.current ? view.state.doc.toString() : null;
+      draftRef.current = isDirtyRef.current ? sourceText(view.state) : null;
       view.destroy();
       editorViewRef.current = null;
     };
-  }, [expanded]);
+  }, [expanded, createEditorState, sourceText]);
 
   // A jump is an intent, never a cached copy of the pre-save source span.
   const selectedFile = selectedTarget?.file;
@@ -388,8 +395,7 @@ export function YamlSourcePane({
     const revised = prevRevisionRef.current !== modelRevision;
     prevRevisionRef.current = modelRevision;
     if (isDirtyRef.current) {
-      if (revised) setDiskChangedNotice(true);
-      return;
+      if (!revised) return;
     }
     void loadFileIntoEditor(activeFile);
     return invalidateRead;
@@ -406,11 +412,8 @@ export function YamlSourcePane({
   const handleDiscard = () => {
     const view = editorViewRef.current;
     if (view) {
-      const currentDoc = view.state.doc.toString();
-      view.dispatch({
-        changes: { from: 0, to: currentDoc.length, insert: savedContentRef.current },
-        annotations: ProgrammaticSync.of(true),
-      });
+      view.setState(createEditorState(savedContentRef.current));
+      applyHighlightAndScroll(highlightRef.current);
     }
     isDirtyRef.current = false;
     setIsDirty(false);
@@ -523,6 +526,12 @@ export function YamlSourcePane({
                 Reload from Disk
               </button>
             )}
+            {diskChangedNotice && isDirty && (
+              <button type="button" className="arction-desktop-btn arction-desktop-btn--sm"
+                disabled={saving} onClick={() => void handleSave(true)}>
+                Overwrite Disk
+              </button>
+            )}
             {isDirty && (
               <button
                 type="button"
@@ -536,7 +545,7 @@ export function YamlSourcePane({
             <button
               type="button"
               className="arction-desktop-btn arction-desktop-btn--sm"
-              disabled={saving || !isDirty}
+              disabled={saving || !isDirty || diskChangedNotice}
               onClick={() => void handleSave()}
             >
               {saving ? "Saving…" : "Save YAML"}

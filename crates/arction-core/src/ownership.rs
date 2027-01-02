@@ -52,6 +52,10 @@ pub struct OwnedEntityRef<'a> {
 }
 
 impl LoadedProject {
+    pub(crate) fn node_domains(&self) -> BTreeMap<&str, Option<&str>> {
+        self.nodes.iter().map(|n| (n.item.id.as_str(), n.item.domain.as_deref())).collect()
+    }
+
     pub fn for_each_owned_entity<'a, F>(&'a self, mut f: F)
     where
         F: FnMut(OwnedEntityRef<'a>),
@@ -89,21 +93,33 @@ impl LoadedProject {
                 .iter()
                 .map(|n| (&n.item.id, n.item.domain()))
                 .collect();
-            for (id, network, file, span) in self
+            for (id, network, owner, file, span) in self
                 .frames
                 .iter()
-                .map(|s| (&s.item.id, &s.item.network, &s.file, s.span))
-                .chain(
-                    self.schedule_tables
-                        .iter()
-                        .map(|s| (&s.item.id, &s.item.network, &s.file, s.span)),
-                )
+                .map(|s| {
+                    (
+                        &s.item.id,
+                        &s.item.network,
+                        s.item.owner.as_deref(),
+                        &s.file,
+                        s.span,
+                    )
+                })
+                .chain(self.schedule_tables.iter().map(|s| {
+                    (
+                        &s.item.id,
+                        &s.item.network,
+                        s.item.owner.as_deref(),
+                        &s.file,
+                        s.span,
+                    )
+                }))
             {
                 f(
                     OwnedEntityRef {
                         id,
                         file,
-                        owner: None,
+                        owner,
                         domain: domains.get(network).copied().flatten(),
                     },
                     span.map(|s| s.start_line),
@@ -182,11 +198,7 @@ impl LoadedProject {
         visit_slice(&self.function_allocations, &mut f);
         visit_slice(&self.interface_routes, &mut f);
         if self.manifest.supports_v2_packing() {
-            let node_domains: BTreeMap<&str, Option<&str>> = self
-                .nodes
-                .iter()
-                .map(|n| (n.item.id.as_str(), n.item.domain.as_deref()))
-                .collect();
+            let node_domains = self.node_domains();
             for s in &self.diagnostic_routes {
                 let target_domain = node_domains
                     .get(s.item.target.as_str())
@@ -197,7 +209,7 @@ impl LoadedProject {
                         id: &s.item.id,
                         file: &s.file,
                         owner: s.item.owner.as_deref(),
-                        domain: s.item.domain.as_deref().or(target_domain),
+                        domain: target_domain,
                     },
                     s.span.map(|sp| sp.start_line),
                 );

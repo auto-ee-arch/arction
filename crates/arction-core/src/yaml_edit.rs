@@ -374,6 +374,24 @@ fn find_nested_mapping_entry(
     Some(entry)
 }
 
+/// A block sequence can be edited as its own YAML section without changing indentation.
+pub(crate) fn nested_sequence_range(
+    src: &str,
+    section: &str,
+    item_index: usize,
+    path: &[String],
+) -> Option<std::ops::Range<usize>> {
+    let span = *extract_section_item_spans(src)
+        .get(section)?
+        .get(item_index)?;
+    let lines = split_lines(src);
+    let entry = find_nested_mapping_entry(&lines, span.start_line - 1, span.end_line - 1, path)?;
+    if entry.is_flow_value || entry.key_line_idx == entry.end_line_idx {
+        return None;
+    }
+    Some(lines[entry.key_line_idx].start..lines[entry.end_line_idx].end)
+}
+
 /// Apply a path-based field edit inside a nested sequence item (e.g., `partitions[i]`, `ports[i]`,
 /// or `ethernet.vlans[i]`) of an entity at `(section_key, item_index)`.
 pub(crate) fn apply_nested_seq_item_field_edit(
@@ -1172,6 +1190,28 @@ fn rewrite_flow_section(
     Ok(out)
 }
 
+fn patch_flow_section(
+    src: &str,
+    lines: &[LineInfo<'_>],
+    section: &TopLevelSection,
+    items: Vec<Value>,
+) -> Result<String, String> {
+    let start = lines[section.key_line_idx].start + section.colon_byte_in_line + 1;
+    let end = lines[section.flow_end_line_idx].end;
+    let expected = Value::Sequence(items);
+    if let Some(updated) = tsn::edit_flow(src, start..end, &expected) {
+        return Ok(updated);
+    }
+    // A structural rewrite would discard comments within the sequence.
+    if lines[section.key_line_idx..=section.flow_end_line_idx]
+        .iter()
+        .any(|line| strip_inline_comment_in_value(line.content).1.is_some())
+    {
+        return Err("cannot safely rewrite commented flow sequence; edit the YAML directly".into());
+    }
+    rewrite_flow_section(src, lines, section, expected.as_sequence().unwrap())
+}
+
 fn edit_flow_section_item(
     src: &str,
     section: &TopLevelSection,
@@ -1185,7 +1225,7 @@ fn edit_flow_section_item(
         .get_mut(item_index)
         .ok_or_else(|| format!("entity item #{item_index} not found in flow sequence"))?;
     apply_value_path(target, path, new_value)?;
-    rewrite_flow_section(src, &lines, section, &items)
+    patch_flow_section(src, &lines, section, items)
 }
 
 fn edit_flow_section_nested_seq_item(
@@ -1211,7 +1251,7 @@ fn edit_flow_section_nested_seq_item(
         .get_mut(nested_index)
         .ok_or_else(|| format!("nested sequence item #{nested_index} not found in '{seq_field}'"))?;
     apply_value_path(target, sub_path, new_value)?;
-    rewrite_flow_section(src, &lines, section, &items)
+    patch_flow_section(src, &lines, section, items)
 }
 
 /// Append a new entity mapping item to `section_key` in `src`, creating the section if absent,
@@ -1356,7 +1396,10 @@ pub(crate) fn delete_section_item(
             ));
         }
         items.remove(item_index);
-        return rewrite_flow_section(src, &lines, &section, &items);
+        if items.is_empty() {
+            return rewrite_flow_section(src, &lines, &section, &items);
+        }
+        return patch_flow_section(src, &lines, &section, items);
     }
 
     let span = section

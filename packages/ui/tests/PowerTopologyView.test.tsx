@@ -398,7 +398,7 @@ describe("Power Topology View (Cascading Hierarchy, PowerMode Switcher, N-1 Redu
     const sleepView = applyPowerHighlights(run1, model, "sleep", "", "node-ccu", chain);
     const rail48Sleep = sleepView.nodes.find((n) => n.id === "rail-48v");
     expect(rail48Sleep?.data.status).toBe("warning");
-    expect(rail48Sleep?.data.metricText).toContain("0.085 A");
+    expect(rail48Sleep?.data.metricText).toContain("0.09 A");
     expect(rail48Sleep?.data.traceRole).toBe("upstream");
     expect(sleepView.nodes.find((n) => n.id === "node-front-radar")?.data.traceRole).toBe("dimmed");
   });
@@ -444,7 +444,7 @@ describe("Power Topology View (Cascading Hierarchy, PowerMode Switcher, N-1 Redu
     fireEvent.change(modeSelect, { target: { value: "sleep" } });
 
     expect(screen.getByTestId("rf-node-rail-48v").getAttribute("data-status")).toBe("warning");
-    expect(screen.getByTestId("rf-node-rail-48v").textContent).toContain("0.085 A");
+    expect(screen.getByTestId("rf-node-rail-48v").textContent).toContain("0.09 A");
     expect(inspectorBadge()).toBe("warning");
     expect(layoutSpy).toHaveBeenCalledTimes(layoutCallsBefore);
 

@@ -8,14 +8,13 @@ pub(super) struct PendingLinSlot {
 }
 
 impl PendingLinSlot {
-    pub(super) fn new(frame: &Frame, iface: &Interface, net: &Network) -> Result<Self, String> {
+    pub(super) fn new(frame: &Frame, iface: &Interface, net: &Network, peak_hz: f64) -> Result<Self, String> {
         let speed_mbps = net
             .capacity_mbps()
             .filter(|v| v.is_finite() && *v > 0.0)
             .unwrap_or(0.0192);
         let min_delay = frame.min_lin_slot_ms(speed_mbps);
         let safe_min = (min_delay * 2.0).ceil() / 2.0;
-        let (_, peak_hz) = iface.pdu_rate_hz(Some(frame.length_bytes));
         let max_period_ms = if peak_hz > 0.0 {
             1000.0 / peak_hz
         } else {
@@ -86,6 +85,7 @@ impl Planner<'_> {
                     id: sched_id.clone(),
                     name: format!("{net_name} Auto-Pack Schedule"),
                     network: net_id.clone(),
+                    owner: None,
                     slots,
                 };
                 self.draft.planned.push(PlannedPackEntity {

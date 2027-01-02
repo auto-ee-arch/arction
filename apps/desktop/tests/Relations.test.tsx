@@ -629,3 +629,24 @@ it("enforces other consumers' FRER replica VLANs (including implicit Network tap
   expect(screen.getByText(/no VLAN-compatible path/i)).toBeTruthy();
   expect((screen.getByRole("button", { name: "Create" }) as HTMLButtonElement).disabled).toBe(true);
 });
+
+it("counts a Node once for two spare VLAN ports before Network deletion", () => {
+  const bundle = createFixtureBundle();
+  bundle.model.nodes[0].ports = ["spare1", "spare2"].map(id => ({
+    id, technology: "ethernet", ethernet: { vlan_network: "net-eth-backbone" },
+  }));
+  const remove = vi.fn().mockResolvedValue(undefined);
+  render(<EntityAuthoringForm model={bundle} entityId="net-eth-backbone" activePowerMode="normal"
+    onPatchFields={vi.fn()} onDeleteEntity={remove} onSetPartitions={vi.fn()} onUpdatePartition={vi.fn()} />);
+  const open = () => {
+    fireEvent.click(screen.getByRole("button", { name: /^delete$/i }));
+    return screen.getByTestId("delete-confirmation");
+  };
+  const confirmation = open();
+  expect(confirmation.textContent).toContain("1 Node (node-ccu)");
+  expect(confirmation.textContent).toContain("link-ccu-eth");
+  fireEvent.click(within(confirmation).getByRole("button", { name: /cancel/i }));
+  expect(remove).not.toHaveBeenCalled();
+  fireEvent.click(within(open()).getByRole("button", { name: /confirm delete/i }));
+  expect(remove).toHaveBeenCalledWith("net-eth-backbone");
+});

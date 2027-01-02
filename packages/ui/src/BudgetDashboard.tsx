@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   bandwidthRow,
   formatPct,
+  formatPowerMetric,
   formatReprogrammingSummary,
   resolvePowerModes,
   statusBadgeClass,
@@ -17,9 +18,12 @@ import {
   type BandwidthUtilization,
   type CheckStatus,
   type PagesModelBundle,
-  type PowerModeUtilization,
   type Problem,
 } from "./types";
+
+const computeThresholds = new Set(["compute_node_budget_warning", "compute_node_budget_exceeded",
+  "compute_partition_budget_warning", "compute_partition_budget_exceeded"]);
+const reprogrammingThresholds = new Set(["reprogramming_budget_warning", "reprogramming_budget_exceeded"]);
 
 export interface BudgetDashboardProps {
   model: PagesModelBundle;
@@ -41,22 +45,6 @@ interface Row {
   metric: string;
   sub?: boolean;
   children?: Row[];
-}
-
-function formatPowerMetric(modeUtil: PowerModeUtilization): string {
-  const powerPart =
-    modeUtil.max_power_w !== null
-      ? `${modeUtil.power_w.toFixed(2)} W / ${modeUtil.max_power_w.toFixed(1)} W`
-      : `${modeUtil.power_w.toFixed(2)} W`;
-  const currentPart =
-    modeUtil.current_a !== null
-      ? modeUtil.max_current_a !== null
-        ? ` · ${modeUtil.current_a.toFixed(3)} A / ${modeUtil.max_current_a.toFixed(3)} A`
-        : ` · ${modeUtil.current_a.toFixed(3)} A`
-      : modeUtil.max_current_a !== null
-        ? ` · max ${modeUtil.max_current_a.toFixed(3)} A`
-        : "";
-  return `${powerPart}${currentPart} (${formatPct(modeUtil.utilization_pct)})`;
 }
 
 export function BudgetDashboard({
@@ -109,8 +97,8 @@ export function BudgetDashboard({
   const rank = {error: 0, warning: 1, ok: 2};
   const compare = (a: Row, b: Row) => (sort === "id" ? 0 :
     rank[a.status] - rank[b.status] || (b.usage ?? -1) - (a.usage ?? -1)) || a.id.localeCompare(b.id);
-  const status = (item: {id:string; status:CheckStatus}) =>
-    worstStatus(item.status, getProblemStatus(model, item.id));
+  const status = (item: {id:string; status:CheckStatus}, excluded?: ReadonlySet<string>) =>
+    worstStatus(item.status, getProblemStatus(model, item.id, excluded));
   const bandwidth = (item: BandwidthUtilization): Row => ({
     id: item.id, status: status(item), usage: item.peak_utilization_pct,
     metric: `${bandwidthRow(item.peak_mbps, item.max_bandwidth_mbps)} (${formatPct(item.peak_utilization_pct)})`,
@@ -125,7 +113,7 @@ export function BudgetDashboard({
       Boolean(renderReprogrammingAction));
   const reprogrammingRows: Row[] = reprogrammingNodes.map((entry) => ({
     id: entry.node_id,
-    status: worstStatus(entry.status, getProblemStatus(model, entry.node_id)),
+    status: worstStatus(entry.status, getProblemStatus(model, entry.node_id, computeThresholds)),
     usage: entry.utilization_pct,
     metric: formatReprogrammingSummary(entry),
   }));
@@ -143,7 +131,7 @@ export function BudgetDashboard({
       metric: mode ? formatPowerMetric(mode) : "n/a"};
   });
   const processors: Row[] = Object.values(compute.nodes).map(node => ({
-    id:node.id, status:status(node), usage:node.max_utilization_pct, metric:"Peak: " + formatPct(node.max_utilization_pct),
+    id:node.id, status:status(node, reprogrammingThresholds), usage:node.max_utilization_pct, metric:"Peak: " + formatPct(node.max_utilization_pct),
     children:Object.values(node.partitions).map(part => ({
       id:part.id, status:status(part), usage:part.max_utilization_pct, metric:formatPct(part.max_utilization_pct)
     })),

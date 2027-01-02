@@ -448,6 +448,7 @@ jobs:
                 `- **CODEOWNERS Check (\`arction-cli sync-codeowners --check\`):** ${codeownersLabel}`,
               ];
 
+              const header = sections.join("\n");
               const problems = Array.isArray(checkReport?.problems) ? checkReport.problems : [];
               const codeownersFailed = codeownersStatus === "out_of_date" || codeownersStatus === "error";
               if (problems.length > 0 || checkStderr || codeownersFailed) {
@@ -517,14 +518,7 @@ jobs:
                 sections.push("", "### Reviewer Requests", "", requestedNote);
               }
 
-              let body = sections.join("\n") + "\n";
-              const maxChars = 60000;
-              if (body.length > maxChars) {
-                body =
-                  body.slice(0, maxChars) +
-                  "\n\n---\n_Output truncated to fit GitHub PR comment size limits. See the workflow run logs for the full report._\n";
-              }
-              return { marker, body };
+              return { marker, header, body: sections.join("\n") + "\n" };
             }
 
             async function upsertStickyComment({ prNumber, marker, body }) {
@@ -595,7 +589,7 @@ jobs:
               pr,
               diffReport,
             });
-            const { marker, body } = buildReviewComment({
+            const { marker, header, body } = buildReviewComment({
               projectPath,
               checkExitCode,
               codeownersStatus,
@@ -609,16 +603,60 @@ jobs:
               requestedNote,
             });
 
+            let summary = body;
+            if (Buffer.byteLength(body, "utf8") > 1024 * 1024) {
+              const path = require("node:path");
+              const dir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, "arction-review-"));
+              const report = path.join(dir, "review.md");
+              fs.writeFileSync(report, body);
+              core.setOutput("overflow_report", report);
+              core.setOutput("artifact_name", path.basename(dir));
+              summary = body.slice(0, 60000) +
+                `\n\n---\n_Download the full report artifact ${path.basename(dir)} from this workflow run._\n`;
+            }
             if (process.env.GITHUB_STEP_SUMMARY) {
-              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, body);
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
             }
 
             if (!pr?.number) {
-              core.info("No pull request context detected; wrote report to step summary only.");
+              core.info("No pull request context detected. Published the review in the workflow run.");
               return;
             }
 
-            await upsertStickyComment({ prNumber: pr.number, marker, body });
+            const runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            let comment = body;
+            if (body.length > 60000) {
+              // Keep mentions and the run link outside any truncated table or code fence.
+              const handles = new Map();
+              for (const group of [diffReport?.direct_changes, diffReport?.impacted_teams]) {
+                if (!Array.isArray(group)) continue;
+                for (const team of group) {
+                  const name = String(team?.github_team ?? "").trim().replace(/^@/, "");
+                  if (/^[A-Za-z0-9-]+(?:\/[A-Za-z0-9_.-]+)?$/.test(name)) {
+                    handles.set(name.toLowerCase(), "@" + name);
+                  }
+                }
+              }
+              comment = header + `\n\n_See the [workflow run summary](${runUrl}) for the full report._\n`;
+              for (const handle of handles.values()) {
+                if (comment.length + handle.length + 1 > 60000) break;
+                comment += " " + handle;
+              }
+              const remaining = Math.max(0, 60000 - comment.length);
+              const preview = body.slice(header.length, header.length + remaining);
+              comment += preview.replace(/(^|[^\w@])@([A-Za-z0-9-]+(?:\/[A-Za-z0-9_.-]+)?)/g,
+                (full, prefix, name) => handles.has(name.toLowerCase()) ? prefix + name : full);
+            }
+            await upsertStickyComment({ prNumber: pr.number, marker, body: comment });
+
+      - name: Store oversized architecture review
+        id: upload-review-report
+        if: steps.publish-comment.outputs.overflow_report != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.publish-comment.outputs.artifact_name }}
+          path: ${{ steps.publish-comment.outputs.overflow_report }}
+          if-no-files-found: error
 
       - name: Enforce check and CODEOWNERS status gate
         id: gate-status

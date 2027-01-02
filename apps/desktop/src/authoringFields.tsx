@@ -42,10 +42,12 @@ import {
 import { endpoints, prefillRoute, routeLabels } from "./routePlanner";
 import { useId, useState } from "react";
 import {
+  CAN_CLASSIC_MAX_LENGTH_BYTES,
   formatVlanWithSubnet,
   isEthernetNetwork,
   isFrameBusNetwork,
   isLinBusNetwork,
+  isValidCanLength,
   supportsV2Packing,
   type PagesModelBundle,
   type SearchableEntityKind,
@@ -187,11 +189,13 @@ function select(
   required = false,
   label?: string,
   emptyLabel = "(none)",
+  extra?: Partial<Field>,
 ): Field {
   return field(key, "select", {
     label: label ?? humanLabelForKey(key),
     required,
     options: required ? items : [{ value: "", label: emptyLabel }, ...items],
+    ...extra,
   });
 }
 
@@ -465,8 +469,12 @@ export function fieldsFor(
       result = [field("data_elements", "text", { editor: "data_elements", single: true })];
       break;
     case "ScheduleTable":
-      result = [name, select("network", options(m.networks.filter(isLinBusNetwork)), true),
-        field("slots","text",{editor:"slots",required:true})];
+      result = [
+        name,
+        select("network", options(m.networks.filter(isLinBusNetwork)), true),
+        field("slots", "text", { editor: "slots", required: true }),
+        select("owner", options(m.teams), false, "Owner", "(inherit network domain)"),
+      ];
       break;
     case "SocketConnection": {
       const ethNetworks = m.networks.filter(isEthernetNetwork);
@@ -549,13 +557,33 @@ export function fieldsFor(
     case "Frame": {
       const networks = m.networks.filter(isFrameBusNetwork);
       const lin = isLinBusNetwork(networks.find(n => n.id === values.network));
+      const fd = !lin && values.fd === "true";
       const key = lin ? "frame_id" : "can_id";
       const conflict = m.frames?.find(f => f.network === values.network && (creating || f.id !== values.id)
         && values[key] && ("can_id" in f ? f.can_id : f.frame_id) === Number(values[key]));
+      const parsedLen = values.length_bytes?.trim() ? Number(values.length_bytes) : undefined;
+      const dlcError =
+        !lin &&
+        parsedLen !== undefined &&
+        Number.isSafeInteger(parsedLen) &&
+        parsedLen > 0 &&
+        !isValidCanLength(parsedLen, fd)
+          ? fd
+            ? "CAN-FD length must be a valid DLC (1–8, 12, 16, 20, 24, 32, 48, or 64 bytes)."
+            : "Classic CAN length must be 1–8 bytes."
+          : undefined;
+      const brsError = !lin && !fd && values.brs === "true"
+        ? "BRS requires CAN FD to be enabled."
+        : undefined;
       result = [
         name, select("network", options(networks), true),
         select("pdu", options(m.pdus?.filter(p => p.length_kind === "fixed") ?? []), true, "PDU"),
-        field("length_bytes","integer",{required:true,positive:true,max:lin ? 8 : 64}),
+        field("length_bytes", "integer", {
+          required: true,
+          positive: true,
+          max: lin || !fd ? CAN_CLASSIC_MAX_LENGTH_BYTES : 64,
+          error: dlcError,
+        }),
         field(key,"integer",{label:lin ? "LIN ID" : "CAN ID", required:true,
           max:lin ? 63 : values.id_format === "extended" ? 0x1fffffff : 0x7ff,
           error:conflict && `ID already used by ${conflict.id} on ${conflict.network}.`}),
@@ -564,11 +592,14 @@ export function fieldsFor(
       else result.push(
         select("id_format", choices("standard","extended"),true,"ID format"),
         select("fd", choices("true","false"),true,"CAN FD"),
-        select("brs", choices("true","false"),true,"BRS"),
+        select("brs", fd ? choices("true", "false") : choices("false"), true, "BRS", undefined, {
+          error: brsError,
+        }),
         select("send_type", choices("cyclic","event","mixed"),true,"Send type"),
         field("cycle_ms","number",{label:"Cycle (ms)",positive:true,required:values.send_type !== "event"}),
         select("transmitter",nodes,true,"Transmitter"),
       );
+      result.push(select("owner", options(m.teams), false, "Owner", "(inherit network domain)"));
       break;
     }
     case "PDU":
@@ -815,6 +846,20 @@ export function parseValues(fields: Field[], values: Values): Record<string, unk
     const hasRate = parsed.rate_hz !== undefined;
     if (hasPayload !== hasRate || (!hasPayload && parsed.overhead_factor !== undefined)) {
       throw new Error("Specify both 'payload_bytes' and 'rate_hz'.");
+    }
+  }
+  if (parsed.can_id !== undefined) {
+    const fd = Boolean(parsed.fd);
+    const len = Number(parsed.length_bytes);
+    if (!isValidCanLength(len, fd)) {
+      throw new Error(
+        fd
+          ? "CAN-FD length must be a valid DLC (1–8, 12, 16, 20, 24, 32, 48, or 64 bytes)."
+          : "Classic CAN length must be 1–8 bytes.",
+      );
+    }
+    if (!fd && parsed.brs === true) {
+      throw new Error("BRS requires CAN FD to be enabled.");
     }
   }
   if (parsed.from_node) {

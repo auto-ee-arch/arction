@@ -1,3 +1,4 @@
+import { undo } from "@codemirror/commands";
 import {
   act,
   cleanup,
@@ -897,6 +898,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       expect(writeProjectFile).toHaveBeenCalledWith(
         "logical/adas.yaml",
         updatedText,
+        docText, false,
       );
     });
     // Canvas/Explorer immediately reflects the saved YAML edit
@@ -1266,6 +1268,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       expect(writeProjectFile).toHaveBeenCalledWith(
         ".arction/views/custom-logical.layout.yaml",
         nextDoc,
+        "# .arction/views/custom-logical.layout.yaml\n", false,
       );
     });
   });
@@ -2435,6 +2438,11 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     expect(someipAlerts).toContain("already used by 'sb-existing-someip'");
     expect(someipAlerts).toContain("major_version (2) does not match provider major_version (1)");
 
+    for (const value of ["", "0xGG", "9007199254740992", "65536", "4097", "0x1001"]) {
+      fireEvent.change(dialog.getByLabelText("Service ID"), { target: { value } });
+      expect(!!dialog.queryByText(/already used by 'sb-existing-someip'/)).toBe(["4097", "0x1001"].includes(value));
+    }
+
     // 2. Switch to DDS protocol, verify live RxO QoS mismatch hint, fix it, and create DDS ServiceBinding
     fireEvent.change(dialog.getByLabelText(/^Middleware Protocol/i), { target: { value: "dds" } });
     fireEvent.change(dialog.getByLabelText(/^Name/i), { target: { value: "Body State DDS" } });
@@ -2702,6 +2710,16 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     fireEvent.change(dialog.getByLabelText("Group 1 Events"), { target: { value: "0x8002" } });
     fireEvent.change(dialog.getByLabelText("Group 1 Multicast IP"), { target: { value: "239.10.0.1" } });
 
+    for (const [value, message] of [
+      ["", "is required"], ["0xGG", "non-negative integer"],
+      ["9007199254740992", "0..65535"], ["65536", "0..65535"],
+    ]) {
+      fireEvent.change(dialog.getByLabelText("Service ID"), { target: { value } });
+      fireEvent.click(dialog.getByRole("button", { name: /^create$/i }));
+      expect(dialog.getByRole("alert").textContent).toContain(message);
+      expect(createEntity).not.toHaveBeenCalled();
+    }
+    fireEvent.change(dialog.getByLabelText("Service ID"), { target: { value: "4097" } });
     fireEvent.click(dialog.getByRole("button", { name: /^create$/i }));
 
     await waitFor(() => {
@@ -2749,4 +2767,131 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       );
     });
   });
+});
+
+it("checks provider addresses against a socket on the inferred route VLAN", async () => {
+  const bundle = createAuthoringFixtureBundle();
+  bundle.schema_version = 2;
+  const eth = bundle.model.networks.find(n => n.id === "net-eth-backbone")!;
+  eth.ethernet = { vlans: [{ id: 10, subnet: "10.10.0.0/24" }], queues: [] };
+  const signal = bundle.model.interfaces[0];
+  delete signal.vlan_id;
+  bundle.budgets.network.routes[signal.id] = {
+    interface_id: signal.id, kind: "inferred", vlan_id: 10, avg_mbps: 1, peak_mbps: 1,
+    traversed_networks: [eth.id], traversed_links: [],
+  };
+  bundle.model.pdus = [{
+    id: "pdu-inferred", name: "Objects", length_kind: "fixed", length_bytes: 16,
+    mappings: [{interface: signal.id, start_bit: 0, byte_order: "little_endian"}],
+    source_file: "communication/pdus.yaml",
+  }];
+  bundle.model.socket_connections = [{
+    id: "sock-inferred", name: "Objects", network: eth.id, protocol: "udp", pdus: ["pdu-inferred"],
+    provider: {node: "node-ccu", ip: "10.10.0.50", l4_port: "dynamic"},
+    consumers: [{node: "node-front-radar", ip: "10.10.0.60", l4_port: 5000}],
+    source_file: "communication/sockets.yaml",
+  }];
+  const { backend } = createAuthoringBackend(bundle);
+  render(<App backend={backend} />);
+  await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+  fireEvent.click(screen.getByRole("tab", { name: "Communication Matrix" }));
+  fireEvent.click(screen.getByRole("button", { name: "+ Add SocketConnection" }));
+  const dialog = within(await screen.findByRole("dialog", { name: /create socketconnection/i }));
+  fireEvent.change(dialog.getByLabelText("Provider Node"), {target: {value: "node-ccu"}});
+  fireEvent.change(dialog.getByLabelText("Provider IP"), {target: {value: "10.10.0.99"}});
+  expect(dialog.queryAllByRole("alert").map(a => a.textContent).join()).toContain("already uses IP 10.10.0.50");
+});
+
+it("warns before deleting a Team owning a Frame and ScheduleTable", async () => {
+  const bundle = createAuthoringFixtureBundle();
+  bundle.schema_version = 2;
+  const bus = { network: "net-lin", owner: "team-adas", source_file: "communication/lin.yaml" };
+  bundle.model.frames = [{ ...bus, id: "frame-door", name: "Door", frame_id: 4, length_bytes: 2,
+    publisher: "node-ccu", pdu: "pdu-door" }];
+  bundle.model.schedule_tables = [{ ...bus, id: "table-door", name: "Polling",
+    slots: [{frame: "frame-door", delay_ms: 10}] }];
+  render(<App backend={createAuthoringBackend(bundle).backend} />);
+  await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+  fireEvent.click(within(screen.getByTestId("search-results")).getByText("team-adas", {selector: ".arction-mono"}));
+  fireEvent.click(within(screen.getByTestId("entity-inspector")).getByRole("button", {name: /^delete$/i}));
+  const confirmation = screen.getByTestId("delete-confirmation").textContent;
+  expect(confirmation).toContain("frame-door");
+  expect(confirmation).toContain("table-door");
+});
+
+it("isolates YAML undo history between files and disk revisions", async () => {
+  const model = createAuthoringFixtureBundle();
+  let revision = 1;
+  const props = {
+    model, expanded: true, onToggleExpanded: vi.fn(),
+    onReadFile: async (path: string) => path + revision,
+    onSaveFile: async () => {},
+  };
+  const pane = (id: string) => <YamlSourcePane {...props} selectedEntityId={id} modelRevision={revision} />;
+  const { rerender, container } = render(pane("fn-perception"));
+  const doc = () => EditorView.findFromDOM(container.querySelector(".cm-content")!)!;
+  await waitFor(() => expect(doc().state.doc.toString()).toContain("logical/"));
+  rerender(pane("node-ccu"));
+  await waitFor(() => expect(doc().state.doc.toString()).toContain("physical/"));
+  act(() => { undo(doc()); });
+  expect(doc().state.doc.toString()).toContain("physical/");
+  revision++;
+  rerender(pane("node-ccu"));
+  await waitFor(() => expect(doc().state.doc.toString()).toMatch(/yaml2$/));
+  act(() => { undo(doc()); });
+  expect(doc().state.doc.toString()).toMatch(/yaml2$/);
+});
+
+it("preserves CRLF through YAML edit, undo, collapse and save", async () => {
+  const content = "# Header\r\nfunctions: []\r\n";
+  const props = {
+    model: createAuthoringFixtureBundle(), selectedEntityId: "fn-perception", modelRevision: 1,
+    onToggleExpanded: vi.fn(), onReadFile: async () => content, onSaveFile: vi.fn<(path: string, content: string) => Promise<void>>().mockResolvedValue(undefined),
+  };
+  const { container, rerender } = render(<YamlSourcePane {...props} expanded />);
+  const editor = () => EditorView.findFromDOM(container.querySelector(".cm-content")!)!;
+  await waitFor(() => expect(editor().state.doc.toString()).toContain("Header"));
+  const edit = () => act(() => editor().dispatch({ changes: { from: 0, insert: "# Draft\n" } }));
+  edit();
+  act(() => { undo(editor()); });
+  expect(screen.queryByTestId("yaml-dirty-indicator")).toBeNull();
+  edit();
+  rerender(<YamlSourcePane {...props} expanded={false} />);
+  rerender(<YamlSourcePane {...props} expanded />);
+  fireEvent.click(screen.getByRole("button", { name: "Save YAML" }));
+  await waitFor(() => expect(props.onSaveFile.mock.calls[0]?.[1]).toBe("# Draft\r\n" + content));
+});
+
+it("guards YAML saves and preserves the draft until explicit overwrite or reload", async () => {
+  let disk = "# Original\n";
+  const onSaveFile = vi.fn().mockRejectedValueOnce({ code: "file_conflict", message: "Disk changed" })
+    .mockResolvedValue(undefined);
+  const props = {
+    model: createAuthoringFixtureBundle(), selectedEntityId: "fn-perception", expanded: true,
+    onToggleExpanded: vi.fn(), onReadFile: vi.fn(async () => disk), onSaveFile,
+  };
+  const pane = (modelRevision: number) => <YamlSourcePane {...props} modelRevision={modelRevision} />;
+  const { container, rerender } = render(pane(1));
+  const editor = () => EditorView.findFromDOM(container.querySelector(".cm-content")!)!;
+  await waitFor(() => expect(editor().state.doc.toString()).toBe(disk));
+  const edit = () => act(() => editor().dispatch({ changes: { from: 0, insert: "# Draft\n" } }));
+  edit();
+  rerender(pane(2));
+  await waitFor(() => expect(props.onReadFile).toHaveBeenCalledTimes(2));
+  const save = screen.getByRole("button", { name: "Save YAML" }) as HTMLButtonElement;
+  expect(save.disabled).toBe(false);
+  disk = "# External\n";
+  fireEvent.click(save);
+  const overwrite = await screen.findByRole("button", { name: "Overwrite Disk" });
+  expect(save.disabled).toBe(true);
+  fireEvent.keyDown(editor().contentDOM, { key: "s", ctrlKey: true });
+  expect(onSaveFile).toHaveBeenCalledTimes(1);
+  expect(onSaveFile).toHaveBeenCalledWith("logical/adas.yaml", "# Draft\n# Original\n", "# Original\n", false);
+  fireEvent.click(overwrite);
+  await waitFor(() => expect(screen.queryByTestId("yaml-dirty-indicator")).toBeNull());
+  expect(onSaveFile).toHaveBeenLastCalledWith("logical/adas.yaml", "# Draft\n# Original\n", "# Original\n", true);
+  edit();
+  rerender(pane(3));
+  fireEvent.click(await screen.findByRole("button", { name: "Reload from Disk" }));
+  await waitFor(() => expect(editor().state.doc.toString()).toBe(disk));
 });

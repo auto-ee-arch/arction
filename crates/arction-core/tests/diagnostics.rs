@@ -577,6 +577,16 @@ diagnostic_routes:
     assert!(trace.related.contains(&"node-tester".to_string()));
     assert!(trace.related.contains(&"node-target".to_string()));
     assert!(trace.related.contains(&"link-t-gwa".to_string()));
+    let path = dir.path().join("allocations/alloc.yaml");
+    let legacy = fs::read_to_string(&path).unwrap().replace("    tester:", "    domain: domain-platform\n    tester:");
+    fs::write(&path, &legacy).unwrap();
+    let report = check_project(dir.path());
+    assert_eq!(report.resolved_owners["droute-target"], "team-adas");
+    assert!(report.problems.iter().any(|p| p.code == "ignored_ownership_domain"));
+    let bundle = build_pages_bundle(dir.path()).unwrap();
+    assert_eq!(bundle.model.diagnostic_routes[0].item.domain.as_deref(), Some("domain-adas"));
+    fs::write(path, legacy.replace("    tester:", "    owner: team-diag\n    tester:")).unwrap();
+    assert_eq!(check_project(dir.path()).resolved_owners["droute-target"], "team-diag");
 }
 
 #[test]

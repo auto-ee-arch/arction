@@ -1473,3 +1473,525 @@ fn write_matrix_export_rejects_symlinks_pointing_to_yaml_files() {
         "expected YAML rejection error, got: {err}"
     );
 }
+
+#[test]
+fn opaque_signal_export_deducts_e2e_and_secoc_reserved_bits_in_csv_and_dbc() {
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path();
+
+    write_file(root, "arction.yaml", "schema_version: 2\n");
+    write_file(
+        root,
+        "teams.yaml",
+        concat!(
+            "teams:\n",
+            "  - {id: team-body, name: Body}\n",
+            "domains:\n",
+            "  - {id: domain-body, name: Body, default_owner: team-body}\n",
+        ),
+    );
+    write_file(
+        root,
+        "logical/body.yaml",
+        concat!(
+            "functions:\n",
+            "  - {id: fn-ctrl, name: Ctrl, domain: domain-body}\n",
+            "  - {id: fn-lamp, name: Lamp, domain: domain-body}\n",
+            "interfaces:\n",
+            "  - id: if-headlamp-matrix-cmd\n",
+            "    name: Headlamp Matrix Command\n",
+            "    kind: signal\n",
+            "    domain: domain-body\n",
+            "    producer: fn-ctrl\n",
+            "    consumers: [fn-lamp]\n",
+            "    bandwidth_mbps: 0.01\n",
+        ),
+    );
+    write_file(
+        root,
+        "physical/nodes/nodes.yaml",
+        concat!(
+            "nodes:\n",
+            "  - {id: node-zcu, name: ZCU, kind: ecu, domain: domain-body}\n",
+            "  - {id: node-lamp, name: Lamp, kind: actuator, domain: domain-body}\n",
+        ),
+    );
+    write_file(
+        root,
+        "physical/networks/nets.yaml",
+        concat!(
+            "networks:\n",
+            "  - {id: net-canfd-front, name: Front CAN-FD, technology: can_fd, max_bandwidth_mbps: 5, domain: domain-body}\n",
+            "links:\n",
+            "  - {id: link-zcu-can, name: ZCU CAN, from_node: node-zcu, network: net-canfd-front, max_bandwidth_mbps: 5, domain: domain-body}\n",
+            "  - {id: link-lamp-can, name: Lamp CAN, from_node: node-lamp, network: net-canfd-front, max_bandwidth_mbps: 5, domain: domain-body}\n",
+        ),
+    );
+    write_file(
+        root,
+        "allocations/alloc.yaml",
+        concat!(
+            "function_allocations:\n",
+            "  - {id: alloc-ctrl, function: fn-ctrl, node: node-zcu, domain: domain-body}\n",
+            "  - {id: alloc-lamp, function: fn-lamp, node: node-lamp, domain: domain-body}\n",
+        ),
+    );
+    write_file(
+        root,
+        "communication/can.yaml",
+        concat!(
+            "pdus:\n",
+            "  - id: pdu-headlamp\n",
+            "    name: Headlamp PDU\n",
+            "    length_kind: fixed\n",
+            "    length_bytes: 8\n",
+            "    e2e: {reserved_bits: 8}\n",
+            "    mappings:\n",
+            "      - {interface: if-headlamp-matrix-cmd, start_bit: 0, byte_order: little_endian}\n",
+            "frames:\n",
+            "  - id: frame-headlamp\n",
+            "    name: Headlamp Frame\n",
+            "    network: net-canfd-front\n",
+            "    pdu: pdu-headlamp\n",
+            "    length_bytes: 8\n",
+            "    can_id: 0x201\n",
+            "    id_format: standard\n",
+            "    fd: true\n",
+            "    brs: true\n",
+            "    send_type: cyclic\n",
+            "    cycle_ms: 50\n",
+            "    transmitter: node-zcu\n",
+        ),
+    );
+
+    let report = arction_core::check_project(root);
+    assert_eq!(report.summary.errors, 0, "problems: {:#?}", report.problems);
+
+    let matrix = derive_communication_matrix(root, &MatrixExportOptions::default()).unwrap();
+    assert_eq!(matrix.can_rows.len(), 1);
+    assert_eq!(
+        matrix.can_rows[0].signal.length_bits,
+        Some(56),
+        "opaque signal without payload_bytes must use usable PDU bits (64 - 8 E2E = 56)"
+    );
+
+    let dbc = String::from_utf8(
+        arction_core::matrix::render_communication_matrix(&matrix, MatrixExportFormat::Dbc)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        dbc.contains("SG_ if_headlamp_matrix_cmd : 0|56@1+"),
+        "DBC must export 56-bit signal excluding E2E bits:\n{dbc}"
+    );
+}
+
+#[test]
+fn ldf_export_encodes_signed_negative_values_and_rejects_unrepresentable_unsigned_bounds() {
+    let build_lin_project = |data_type: &str, min: f64, max: f64, unit: &str| {
+        let dir = TempDir::new().expect("tempdir");
+        let root = dir.path();
+        write_file(root, "arction.yaml", "schema_version: 2\n");
+        write_file(
+            root,
+            "teams.yaml",
+            "teams:\n  - {id: team-body, name: Body}\ndomains:\n  - {id: domain-body, name: Body, default_owner: team-body}\n",
+        );
+        write_file(
+            root,
+            "logical/body.yaml",
+            &format!(
+                r#"functions:
+  - {{id: fn-master, name: Master, domain: domain-body}}
+  - {{id: fn-slave, name: Slave, domain: domain-body}}
+interfaces:
+  - id: if-signed-lin
+    name: Signed LIN Signal
+    kind: signal
+    domain: domain-body
+    producer: fn-master
+    consumers: [fn-slave]
+    payload_bytes: 1
+    rate_hz: 10
+    data_elements:
+      - {{id: el-delta, name: Delta, type: {data_type}, length_bits: 8, factor: 1, offset: 0, min: {min}, max: {max}, unit: "{unit}"}}
+"#
+            ),
+        );
+        write_file(
+            root,
+            "physical/nodes/nodes.yaml",
+            "nodes:\n  - {id: node-master, name: Master, kind: ecu, domain: domain-body}\n  - {id: node-slave, name: Slave, kind: actuator, domain: domain-body}\n",
+        );
+        write_file(
+            root,
+            "physical/networks/lin.yaml",
+            concat!(
+                "networks:\n",
+                "  - {id: net-lin, name: Body LIN, technology: lin, max_bandwidth_mbps: 0.0192, domain: domain-body}\n",
+                "links:\n",
+                "  - {id: link-m, name: Master Tap, from_node: node-master, network: net-lin, max_bandwidth_mbps: 0.0192, domain: domain-body}\n",
+                "  - {id: link-s, name: Slave Tap, from_node: node-slave, network: net-lin, max_bandwidth_mbps: 0.0192, domain: domain-body}\n",
+            ),
+        );
+        write_file(
+            root,
+            "allocations/alloc.yaml",
+            "function_allocations:\n  - {id: alloc-m, function: fn-master, node: node-master, domain: domain-body}\n  - {id: alloc-s, function: fn-slave, node: node-slave, domain: domain-body}\n",
+        );
+        write_file(
+            root,
+            "communication/lin.yaml",
+            concat!(
+                "pdus:\n",
+                "  - id: pdu-lin\n",
+                "    name: LIN PDU\n",
+                "    length_kind: fixed\n",
+                "    length_bytes: 1\n",
+                "    mappings:\n",
+                "      - {element: el-delta, start_bit: 0, byte_order: little_endian}\n",
+                "frames:\n",
+                "  - id: frame-lin\n",
+                "    name: LIN Frame\n",
+                "    network: net-lin\n",
+                "    pdu: pdu-lin\n",
+                "    length_bytes: 1\n",
+                "    frame_id: 10\n",
+                "    publisher: node-master\n",
+                "schedule_tables:\n",
+                "  - id: sched-lin\n",
+                "    name: LIN Schedule\n",
+                "    network: net-lin\n",
+                "    slots:\n",
+                "      - {frame: frame-lin, delay_ms: 20}\n",
+            ),
+        );
+        dir
+    };
+
+    // 1. Signed 8-bit int [-128, 127] emits both non-negative and two's-complement negative ranges.
+    let dir1 = build_lin_project("int", -128.0, 127.0, "%");
+    let m1 = derive_communication_matrix(dir1.path(), &MatrixExportOptions::default()).unwrap();
+    let ldf1 = String::from_utf8(
+        arction_core::matrix::render_communication_matrix(&m1, MatrixExportFormat::Ldf).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        ldf1.contains("physical_value, 0, 127, 1, 0, \"%\";"),
+        "expected non-negative range in LDF:\n{ldf1}"
+    );
+    assert!(
+        ldf1.contains("physical_value, 128, 255, 1, -256, \"%\";"),
+        "expected two's-complement negative range in LDF:\n{ldf1}"
+    );
+
+    // 2. Signed 8-bit int strictly negative [-50, -10] emits only the negative two's-complement range.
+    let dir2 = build_lin_project("int", -50.0, -10.0, "C");
+    let m2 = derive_communication_matrix(dir2.path(), &MatrixExportOptions::default()).unwrap();
+    let ldf2 = String::from_utf8(
+        arction_core::matrix::render_communication_matrix(&m2, MatrixExportFormat::Ldf).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        ldf2.contains("physical_value, 206, 246, 1, -256, \"C\";"),
+        "expected strictly negative range [206..246] in LDF:\n{ldf2}"
+    );
+    assert!(
+        !ldf2.contains("physical_value, 0,"),
+        "must not emit bogus 0.. range for strictly negative signal:\n{ldf2}"
+    );
+
+    for (kind, factor, limits, expected) in [
+        ("uint", 1., "min: 0.4, max: 2.6", Some("1, 2")),
+        ("uint", -1., "min: -2.6, max: -0.4", Some("1, 2")),
+        ("int", 1., "min: -2.6, max: -0.4", Some("254, 255")),
+        ("uint", -1., "min: -2.6", Some("0, 2")),
+        ("uint", 0.1, "min: 0.3, max: 0.7", Some("3, 7")),
+        ("uint", 1., "min: 0.4, max: 0.6", None),
+    ] {
+        let dir = build_lin_project(kind, 0., 1., "%");
+        let file = dir.path().join("logical/body.yaml");
+        fs::write(&file, fs::read_to_string(&file).unwrap()
+            .replace("factor: 1", &format!("factor: {factor}"))
+            .replace("min: 0, max: 1", limits)).unwrap();
+        let result = export_communication_matrix(dir.path(), MatrixExportFormat::Ldf, &MatrixExportOptions::default());
+        if let Some(range) = expected {
+            let text = String::from_utf8(result.unwrap()).unwrap();
+            assert!(text.contains(&format!("physical_value, {range},")), "{limits}: {text}");
+        } else {
+            assert!(result.is_err());
+        }
+    }
+
+    // 3. Unsigned 8-bit uint with negative raw bound (min=-10, offset=0, factor=1) must fail cleanly.
+    let dir3 = build_lin_project("uint", -10.0, 100.0, "%");
+    let m3 = derive_communication_matrix(dir3.path(), &MatrixExportOptions::default()).unwrap();
+    let err = arction_core::matrix::render_communication_matrix(&m3, MatrixExportFormat::Ldf)
+        .expect_err("unrepresentable negative raw bound on unsigned LIN signal must fail");
+    assert!(
+        err.to_string().contains("el-delta") || err.to_string().contains("range"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn socket_omitting_network_stays_scoped_to_actual_ethernet_carriers_in_matrix_and_traceability() {
+    // Gatewayed topology:
+    //   node-radar --(net-canfd)--> node-zcu --(net-eth-a)--> node-gw --(net-eth-b)--> node-ccu
+    // Interface `if-multi` goes node-radar -> node-zcu -> node-gw -> node-ccu.
+    // `sock-seg-a` omits `network` and only spans node-zcu -> node-gw (on net-eth-a).
+    // 1. Filtering matrix by `net-canfd` MUST NOT include `sock-seg-a`!
+    // 2. Filtering matrix by `net-eth-b` MUST NOT include `sock-seg-a`!
+    // 3. Filtering matrix by `net-eth-a` MUST include `sock-seg-a`!
+    // 4. Traceability upstream of `sock-seg-a` MUST contain ONLY `net-eth-a` (NOT `net-canfd` or `net-eth-b`)!
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path();
+
+    write_file(root, "arction.yaml", "schema_version: 2\n");
+    write_file(
+        root,
+        "teams.yaml",
+        "teams:\n  - {id: team-net, name: Net}\ndomains:\n  - {id: domain-net, name: Net, default_owner: team-net}\n",
+    );
+    write_file(
+        root,
+        "logical/sig.yaml",
+        r#"functions:
+  - {id: fn-radar, name: Radar, domain: domain-net}
+  - {id: fn-ccu, name: CCU, domain: domain-net}
+interfaces:
+  - id: if-multi
+    name: Multi Segment Signal
+    kind: signal
+    domain: domain-net
+    producer: fn-radar
+    consumers: [fn-ccu]
+    payload_bytes: 8
+    rate_hz: 10
+"#,
+    );
+    write_file(
+        root,
+        "physical/nodes/nodes.yaml",
+        r#"nodes:
+  - {id: node-radar, name: Radar, kind: sensor, domain: domain-net}
+  - {id: node-zcu, name: ZCU, kind: ecu, domain: domain-net}
+  - {id: node-gw, name: GW, kind: ecu, domain: domain-net}
+  - {id: node-ccu, name: CCU, kind: ecu, domain: domain-net}
+"#,
+    );
+    write_file(
+        root,
+        "physical/networks/nets.yaml",
+        r#"networks:
+  - {id: net-canfd, name: Front CAN-FD, technology: can_fd, max_bandwidth_mbps: 5, domain: domain-net}
+  - {id: net-eth-a, name: Eth Segment A, technology: ethernet, topology: switched, max_bandwidth_mbps: 1000, domain: domain-net}
+  - {id: net-eth-b, name: Eth Segment B, technology: ethernet, topology: switched, max_bandwidth_mbps: 1000, domain: domain-net}
+links:
+  - {id: link-radar-can, name: Radar CAN, from_node: node-radar, network: net-canfd, max_bandwidth_mbps: 5, domain: domain-net}
+  - {id: link-zcu-can, name: ZCU CAN, from_node: node-zcu, network: net-canfd, max_bandwidth_mbps: 5, domain: domain-net}
+  - {id: link-zcu-gw, name: ZCU-GW Eth A, from_node: node-zcu, to_node: node-gw, network: net-eth-a, max_bandwidth_mbps: 1000, domain: domain-net}
+  - {id: link-gw-ccu, name: GW-CCU Eth B, from_node: node-gw, to_node: node-ccu, network: net-eth-b, max_bandwidth_mbps: 1000, domain: domain-net}
+"#,
+    );
+    write_file(
+        root,
+        "allocations/alloc.yaml",
+        r#"function_allocations:
+  - {id: alloc-r, function: fn-radar, node: node-radar, domain: domain-net}
+  - {id: alloc-c, function: fn-ccu, node: node-ccu, domain: domain-net}
+"#,
+    );
+    write_file(
+        root,
+        "communication/comm.yaml",
+        r#"pdus:
+  - id: pdu-multi
+    name: Multi PDU
+    length_kind: fixed
+    length_bytes: 8
+    mappings:
+      - {interface: if-multi, start_bit: 0, byte_order: little_endian}
+frames:
+  - id: frame-radar
+    name: Radar Frame
+    network: net-canfd
+    pdu: pdu-multi
+    length_bytes: 8
+    can_id: 0x101
+    id_format: standard
+    fd: true
+    brs: true
+    send_type: cyclic
+    cycle_ms: 100
+    transmitter: node-radar
+socket_connections:
+  - id: sock-seg-a
+    name: Segment A UDP
+    protocol: udp
+    pdus: [pdu-multi]
+    provider: {node: node-zcu, ip: 10.1.0.1, l4_port: dynamic}
+    consumers:
+      - {node: node-gw, ip: 10.1.0.2, l4_port: 5001}
+  - id: sock-seg-b
+    name: Segment B UDP
+    protocol: udp
+    pdus: [pdu-multi]
+    provider: {node: node-gw, ip: 10.1.0.2, l4_port: dynamic}
+    consumers:
+      - {node: node-ccu, ip: 10.1.0.3, l4_port: 5002}
+"#,
+    );
+
+    let report = arction_core::check_project(root);
+    assert_eq!(report.summary.errors, 0, "problems: {:#?}", report.problems);
+
+    let m_can = derive_communication_matrix(
+        root,
+        &MatrixExportOptions {
+            network: Some("net-canfd".into()),
+        },
+    )
+    .unwrap();
+    assert!(
+        m_can.socket_rows.is_empty(),
+        "CAN-FD network filter must not include UDP sockets: {:#?}",
+        m_can.socket_rows
+    );
+
+    let m_eth_a = derive_communication_matrix(
+        root,
+        &MatrixExportOptions {
+            network: Some("net-eth-a".into()),
+        },
+    )
+    .unwrap();
+    let eth_a_ids: Vec<&str> = m_eth_a
+        .socket_rows
+        .iter()
+        .map(|r| r.socket_id.as_str())
+        .collect();
+    assert_eq!(
+        eth_a_ids,
+        vec!["sock-seg-a"],
+        "net-eth-a filter must include only sock-seg-a"
+    );
+
+    let m_eth_b = derive_communication_matrix(
+        root,
+        &MatrixExportOptions {
+            network: Some("net-eth-b".into()),
+        },
+    )
+    .unwrap();
+    let eth_b_ids: Vec<&str> = m_eth_b
+        .socket_rows
+        .iter()
+        .map(|r| r.socket_id.as_str())
+        .collect();
+    assert_eq!(
+        eth_b_ids,
+        vec!["sock-seg-b"],
+        "net-eth-b filter must include only sock-seg-b"
+    );
+
+    let bundle = arction_core::build_pages_bundle(root).unwrap();
+    assert_eq!(
+        bundle.traceability["sock-seg-a"].upstream,
+        vec!["net-eth-a".to_string()],
+        "sock-seg-a upstream must only contain net-eth-a"
+    );
+    assert_eq!(
+        bundle.traceability["sock-seg-b"].upstream,
+        vec!["net-eth-b".to_string()],
+        "sock-seg-b upstream must only contain net-eth-b"
+    );
+}
+
+#[test]
+fn repeated_mapping_has_distinct_dbc_signal_names_within_frame() {
+    let dir = create_full_v2_fixture();
+    let path = dir.path().join("communication/matrix.yaml");
+    let source = fs::read_to_string(&path).unwrap();
+    let mapping = "      - {element: de-radar-dist, start_bit: 0, byte_order: little_endian}";
+    fs::write(
+        path,
+        source.replace(
+            mapping,
+            &format!("{mapping}\n{}", mapping.replace(": 0", ": 32")),
+        ),
+    )
+    .unwrap();
+    let dbc = export_communication_matrix(
+        dir.path(),
+        MatrixExportFormat::Dbc,
+        &MatrixExportOptions {
+            network: Some("net-canfd".into()),
+        },
+    )
+    .unwrap();
+    let dbc = String::from_utf8(dbc).unwrap();
+    assert!(dbc.contains("SG_ de_radar_dist : 0|"), "{dbc}");
+    assert!(dbc.contains("SG_ de_radar_dist_2 : 32|"), "{dbc}");
+}
+
+#[test]
+fn matrix_uses_inherited_vlans_for_socket_and_service_rows() {
+    let dir = create_full_v2_fixture();
+    let path = dir.path().join("communication/matrix.yaml");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(
+        path,
+        source
+            .replace("    vlan_id: 10\n", "")
+            .replace("    vlan_id: 20\n", ""),
+    )
+    .unwrap();
+    let matrix = derive_communication_matrix(dir.path(), &Default::default()).unwrap();
+    assert!(matrix
+        .socket_rows
+        .iter()
+        .all(|row| row.vlan.starts_with("VLAN 10")));
+    assert!(matrix
+        .someip_rows
+        .iter()
+        .all(|row| row.vlan.starts_with("VLAN 20")));
+    assert!(matrix
+        .dds_rows
+        .iter()
+        .all(|row| row.vlan.starts_with("VLAN 10")));
+}
+
+#[test]
+fn dbc_derives_missing_upper_bound_from_scaled_signal() {
+    let project = create_full_v2_fixture();
+    let path = project.path().join("logical/all.yaml");
+    let yaml = fs::read_to_string(&path).unwrap();
+    fs::write(&path, yaml.replacen("min: 0\n        max: 250", "min: 10", 1)).unwrap();
+    let dbc = export_communication_matrix(
+        project.path(),
+        MatrixExportFormat::Dbc,
+        &MatrixExportOptions { network: Some("net-canfd".into()) },
+    ).unwrap();
+    let dbc = String::from_utf8(dbc).unwrap();
+    assert!(dbc.contains("[10|3276.75]"), "{dbc}");
+}
+
+#[test]
+fn someip_matrix_keeps_sd_port_without_multicast_address() {
+    let project = create_full_v2_fixture();
+    let path = project.path().join("communication/matrix.yaml");
+    let yaml = fs::read_to_string(&path).unwrap();
+    fs::write(&path, yaml.replace("multicast_ip: 224.244.224.245, port: 30490, ttl_s: 3", "port: 30490")).unwrap();
+    let matrix = derive_communication_matrix(project.path(), &MatrixExportOptions::default()).unwrap();
+    assert_eq!(matrix.someip_rows[0].sd_summary, "port 30490");
+}
+
+#[test]
+fn matrix_formats_keep_their_default_export_names() {
+    use MatrixExportFormat::*;
+    for (format, extension) in [(Csv, "csv"), (Xlsx, "xlsx"), (Html, "html"), (Dbc, "dbc"), (Ldf, "ldf")] {
+        assert_eq!(format.as_str(), extension);
+        assert_eq!(format.default_filename(), format!("communication-matrix.{extension}"));
+    }
+}

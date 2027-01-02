@@ -1,6 +1,6 @@
 import { unconnectedNodes, type NodeVisibility } from "./unconnectedNodes";
 import { MarkerType, Position, type Edge, type Node } from "@xyflow/react";
-import { formatPct, resolvePowerModes } from "./format";
+import { formatCurrent, formatPowerMetric, resolvePowerModes } from "./format";
 import { layoutLayeredElkGraph } from "./layeredElkLayout";
 import type { DynamicHandleSpec, RoutePoint } from "./orthogonalRouting";
 import {
@@ -23,7 +23,6 @@ import {
 import type {
   CheckStatus,
   PagesModelBundle,
-  PowerModeUtilization,
   ViewLayout,
 } from "./types";
 
@@ -132,27 +131,6 @@ function estimatePowerCardHeight(opts: {
   return height;
 }
 
-function formatModeUtilization(modeUtil?: PowerModeUtilization): string {
-  if (!modeUtil) {
-    return "0.00 W";
-  }
-  const powerPart =
-    modeUtil.max_power_w != null
-      ? `${modeUtil.power_w.toFixed(2)} W / ${modeUtil.max_power_w.toFixed(1)} W`
-      : `${modeUtil.power_w.toFixed(2)} W`;
-  const currentPart =
-    modeUtil.current_a != null
-      ? modeUtil.max_current_a != null
-        ? ` · ${modeUtil.current_a.toFixed(3)} A / ${modeUtil.max_current_a.toFixed(3)} A`
-        : ` · ${modeUtil.current_a.toFixed(3)} A`
-      : modeUtil.max_current_a != null
-        ? ` · max ${modeUtil.max_current_a.toFixed(3)} A`
-        : "";
-  const pctPart =
-    modeUtil.utilization_pct != null ? ` (${formatPct(modeUtil.utilization_pct)})` : "";
-  return `${powerPart}${currentPart}${pctPart}`;
-}
-
 function formatNodeDraw(
   bundle: PagesModelBundle,
   nodeId: string,
@@ -168,7 +146,7 @@ function formatNodeDraw(
     parts.push(`${draw.power_w.toFixed(2)} W`);
   }
   if (draw.current_a != null) {
-    parts.push(`${draw.current_a.toFixed(3)} A`);
+    parts.push(formatCurrent(draw.current_a));
   }
   if (parts.length === 0) {
     return "0.00 W";
@@ -187,7 +165,7 @@ function computePowerMetricsForMode(
     const railUtil = bundle.budgets.power.rails[entityId];
     const modeUtil = railUtil?.modes[activePowerMode];
     return {
-      metricText: formatModeUtilization(modeUtil),
+      metricText: formatPowerMetric(modeUtil),
       utilizationPct: modeUtil?.utilization_pct ?? null,
       status: worstStatus(modeUtil?.status, nonModeProblemStatus),
     };
@@ -198,7 +176,7 @@ function computePowerMetricsForMode(
     const chUtil = bundle.budgets.power.channels[entityId];
     const modeUtil = chUtil?.modes[activePowerMode];
     return {
-      metricText: formatModeUtilization(modeUtil),
+      metricText: formatPowerMetric(modeUtil),
       utilizationPct: modeUtil?.utilization_pct ?? null,
       status: worstStatus(modeUtil?.status, nonModeProblemStatus),
     };

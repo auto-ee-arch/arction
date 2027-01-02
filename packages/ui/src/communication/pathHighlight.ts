@@ -77,49 +77,39 @@ function segmentLinksBetween(
   const target = `node:${toNode}`;
   if (!adj.has(start) || !adj.has(target)) return null;
 
-  // Prune degree-1 dead-end branches other than start/target (mirrors arction-core socket routing).
-  const degree = new Map<string, number>();
-  for (const [v, edges] of adj.entries()) {
-    degree.set(v, edges.length);
-  }
-  const removedVertices = new Set<string>();
-  const removedLinks = new Set<string>();
-  const leaves: string[] = [];
-  for (const [v, d] of degree.entries()) {
-    if (v !== start && v !== target && d <= 1) {
-      leaves.push(v);
-    }
-  }
-  while (leaves.length > 0) {
-    const leaf = leaves.shift()!;
-    if (removedVertices.has(leaf)) continue;
-    removedVertices.add(leaf);
-    for (const { nbr, linkId } of adj.get(leaf) ?? []) {
-      if (removedLinks.has(linkId)) continue;
-      removedLinks.add(linkId);
-      const nextDeg = Math.max(0, (degree.get(nbr) ?? 0) - 1);
-      degree.set(nbr, nextDeg);
-      if (nbr !== start && nbr !== target && nextDeg <= 1 && !removedVertices.has(nbr)) {
-        leaves.push(nbr);
+  // Mirror Core's iterative low-link DFS. A virtual edge from the target
+  // to an ancestor of the start keeps all blocks between the endpoints.
+  const order = new Map([[start, 1]]);
+  const low = new Map(order);
+  const links: string[] = [];
+  const stack = [{ node: start, incoming: "", begin: 0, index: 0 }];
+  while (stack.length) {
+    const frame = stack[stack.length - 1];
+    const v = frame.node;
+    const edge = adj.get(v)![frame.index++];
+    if (!edge) {
+      stack.pop();
+      const parent = stack.at(-1)?.node;
+      if (parent) {
+        if (low.get(v)! >= order.get(parent)!) links.length = frame.begin;
+        low.set(parent, Math.min(low.get(parent)!, low.get(v)!));
       }
+      continue;
+    }
+    const { nbr, linkId } = edge;
+    if (linkId === frame.incoming) continue;
+    const seen = order.get(nbr);
+    if (seen === undefined) {
+      order.set(nbr, order.size + 1);
+      low.set(nbr, nbr === target ? 0 : order.size);
+      stack.push({ node: nbr, incoming: linkId, begin: links.length, index: 0 });
+      links.push(linkId);
+    } else if (seen < order.get(v)!) {
+      low.set(v, Math.min(low.get(v)!, seen));
+      links.push(linkId);
     }
   }
-
-  const visited = new Set<string>([start]);
-  const queue: string[] = [start];
-  const componentLinks = new Set<string>();
-  while (queue.length > 0) {
-    const curr = queue.shift()!;
-    for (const { nbr, linkId } of adj.get(curr) ?? []) {
-      if (removedLinks.has(linkId) || removedVertices.has(nbr)) continue;
-      componentLinks.add(linkId);
-      if (!visited.has(nbr)) {
-        visited.add(nbr);
-        queue.push(nbr);
-      }
-    }
-  }
-  return visited.has(target) ? componentLinks : null;
+  return order.has(target) ? new Set(links) : null;
 }
 
 function shortestPathLinks(
@@ -134,24 +124,28 @@ function shortestPathLinks(
   if (!adj.has(start) || !adj.has(target)) return null;
 
   const prev = new Map<string, { parent: string; linkId: string }>();
-  const visited = new Set<string>([start]);
+  const distance = new Map([[start, 0]]);
   const queue: string[] = [start];
   while (queue.length > 0) {
     const curr = queue.shift()!;
     if (curr === target) break;
     for (const { nbr, linkId } of adj.get(curr) ?? []) {
-      if (visited.has(nbr)) continue;
-      visited.add(nbr);
+      const depth = distance.get(curr)! + 1;
+      if (distance.has(nbr)) {
+        // A second shortest predecessor makes this hop ambiguous.
+        if (distance.get(nbr) === depth) prev.delete(nbr);
+        continue;
+      }
+      distance.set(nbr, depth);
       prev.set(nbr, { parent: curr, linkId });
       queue.push(nbr);
     }
   }
-  if (!visited.has(target)) return null;
   const result = new Set<string>();
   let curr = target;
   while (curr !== start) {
     const step = prev.get(curr);
-    if (!step) break;
+    if (!step) return null;
     result.add(step.linkId);
     curr = step.parent;
   }
@@ -205,7 +199,7 @@ export function communicationPathHighlight(
       const tech = port.technology?.toLowerCase() ?? "";
       portIsEthByNodePort.set(
         key,
-        port.ethernet != null || tech === "ethernet" || tech.includes("ethernet"),
+        port.ethernet != null || tech === "eth" || tech.includes("ethernet"),
       );
     }
   }
@@ -346,10 +340,10 @@ export function communicationPathHighlight(
         }, new Set<string>())
       : null;
 
-    const linkMatches = (link: LinkEntity): boolean => {
+    const linkMatches = (link: LinkEntity, onRoute = false): boolean => {
       if (!isEthernetLink(link)) return false;
       const effNet = effectiveLinkNetwork(link, portNetworkByNodePort);
-      if (networkId && effNet !== networkId) {
+      if (networkId && effNet !== networkId && !(onRoute && !effNet)) {
         return false;
       }
       return true;
@@ -366,15 +360,15 @@ export function communicationPathHighlight(
     const ifaceList = Array.from(ifaceIds);
     for (const consumerNode of consumerNodes) {
       if (consumerNode === providerNode) continue;
-      let foundRouteSegment = false;
+
       for (const ifaceId of ifaceList) {
         const route = bundle.budgets.network.routes[ifaceId];
-        if (!route?.traversed_links.length) continue;
+        if (!route?.traversed_links.length || route.kind === "unrouted") continue;
         if (networkId && !route.traversed_networks.includes(networkId)) continue;
         const routeEthLinks = new Set<string>();
         for (const linkId of route.traversed_links) {
           const link = linkById.get(linkId);
-          if (link && linkMatches(link)) {
+          if (link && linkMatches(link, true)) {
             routeEthLinks.add(linkId);
           }
         }
@@ -386,14 +380,13 @@ export function communicationPathHighlight(
           linkById,
         );
         if (seg && seg.size > 0) {
-          foundRouteSegment = true;
           for (const linkId of seg) {
             const link = linkById.get(linkId);
             if (link) addLink(link);
           }
         }
       }
-      if (!foundRouteSegment) {
+      if (!ifaceList.some((id) => bundle.budgets.network.routes[id])) {
         const fallback = shortestPathLinks(providerNode, consumerNode, fallbackCandidates);
         if (fallback) {
           for (const linkId of fallback) {

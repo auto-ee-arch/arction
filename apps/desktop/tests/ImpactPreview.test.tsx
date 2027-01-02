@@ -184,7 +184,7 @@ describe("ImpactPreview", () => {
     // Budget numbers and deltas are formatted without IEEE-754 float noise
     expect(screen.getByText("Average (Mbps) 12.1 → 12.3 (+0.2)")).toBeTruthy();
     expect(screen.getByText("Peak (%) 33.3 → 66.7 (+33.3pp)")).toBeTruthy();
-    expect(screen.getByText("Current (A) 0.123 → 0.457 (+0.333)")).toBeTruthy();
+    expect(screen.getByText("Current (A) 0.12 → 0.46 (+0.33)")).toBeTruthy();
     expect(screen.getByText("Demand 2 → 5 (+3)")).toBeTruthy();
 
     // Selecting a branch from the dropdown switches base ref and compares immediately
@@ -401,4 +401,18 @@ describe("ImpactPreview", () => {
     expect(screen.getByText(/Utilization \(%\) 40 → 90 \(\+50pp\)/)).toBeTruthy();
     expect(screen.getByText(/Status ok → warning/)).toBeTruthy();
   });
+});
+
+it("shows zero and small signed bandwidth changes with explicit units", async () => {
+  const { backend, previewImpact } = createFakeImpactBackend();
+  const report = createSampleReport();
+  Object.assign(report.budgets.network[0], {
+    before_max_bandwidth_mbps: 1000, after_max_bandwidth_mbps: 1000,
+    before_avg_mbps: 0.000002, after_avg_mbps: 0, delta_avg_mbps: -0.000002,
+    before_peak_mbps: 1, after_peak_mbps: 3, delta_peak_mbps: 2,
+  });
+  previewImpact.mockResolvedValue(report);
+  render(<ImpactPreview backend={backend} refreshRevision={1} onClose={vi.fn()} />);
+  expect(await screen.findByText("Average 2 bps → 0 Gbps (-2 bps)")).toBeTruthy();
+  expect(screen.getByText("Peak 1 Mbps → 3 Mbps (+2 Mbps)")).toBeTruthy();
 });

@@ -379,3 +379,72 @@ it("keeps the catalog editable on an inherited Link and rejects a conflicting po
     { path: ["ports"], op: "set", value: [{ id: "p1", technology: "ethernet", ethernet: { pvid: 10 } }] },
   ]));
 });
+
+async function openEmptyPorts() {
+  const { backend, patchEntityFields } = createPortTestBackend();
+  (await backend.openProject("/workspace/ports-test")).bundle.schema_version = 2;
+  render(<App backend={backend} />);
+  await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+  fireEvent.click(within(screen.getByTestId("search-results")).getByText("node-ccu", { selector: ".arction-mono" }));
+  fireEvent.click(screen.getByRole("button", { name: /manage ports/i }));
+  return { modal: within(screen.getByRole("dialog", { name: /manage communication ports/i })), patchEntityFields };
+}
+
+it("rejects exhausted port numbers without adding a partial batch or duplicate", async () => {
+  const { modal } = await openEmptyPorts();
+  const add = (count: number) => {
+    fireEvent.change(modal.getByLabelText("Batch Count"), { target: { value: String(count) } });
+    fireEvent.change(modal.getByLabelText("Batch Start Index"), { target: { value: "9007199254740991" } });
+    fireEvent.click(modal.getByRole("button", { name: /batch add/i }));
+  };
+  add(2);
+  expect(modal.getByRole("alert").textContent).toMatch(/index/i);
+  expect(modal.queryByDisplayValue("eth9007199254740991")).toBeNull();
+  add(1);
+  add(1);
+  expect(modal.getByRole("alert").textContent).toMatch(/index/i);
+  fireEvent.click(modal.getByRole("button", { name: /^duplicate$/i }));
+  expect(modal.getByRole("alert").textContent).toMatch(/index/i);
+  expect(modal.getAllByRole("button", { name: /^duplicate$/i })).toHaveLength(1);
+});
+
+it("keeps invalid TSN drafts editable until all gates and reservations are valid", async () => {
+  const { modal, patchEntityFields } = await openEmptyPorts();
+  const edit = (name: string, value: string) =>
+    fireEvent.change(modal.getByLabelText("eth0 " + name), { target: { value } });
+  const click = (name: string) => fireEvent.click(modal.getByRole("button", { name }));
+  const reject = (message: RegExp) => {
+    click("Save Ports");
+    expect(patchEntityFields).not.toHaveBeenCalled();
+    expect(modal.getByRole("alert").textContent).toMatch(message);
+  };
+  click("+ Add Single Port");
+  fireEvent.click(modal.getByLabelText("Qbv gates"));
+  for (const value of ["", "0", "1.5", "4294967296"]) {
+    edit("Qbv cycle (µs)", value);
+    reject(/cycle/i);
+  }
+  edit("Qbv cycle (µs)", "1000");
+  click("Remove Gate 1");
+  reject(/gate/i);
+  click("+ Gate");
+  edit("Gate 1 queue", "8");
+  reject(/queue/i);
+  edit("Gate 1 queue", "3");
+  edit("Gate 1 open (µs)", "1000");
+  reject(/gate/i);
+  edit("Gate 1 open (µs)", "0");
+  click("+ Gate");
+  reject(/overlap/i);
+  click("Remove Gate 2");
+  click("+ Qav reservation");
+  click("+ Qav reservation");
+  reject(/queue/i);
+  edit("CBS 2 queue", "2");
+  edit("CBS 1 idle slope (%)", "75");
+  edit("CBS 2 idle slope (%)", "30");
+  reject(/100/);
+  edit("CBS 2 idle slope (%)", "25");
+  click("Save Ports");
+  await waitFor(() => expect(patchEntityFields).toHaveBeenCalledTimes(1));
+});

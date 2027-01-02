@@ -1,7 +1,9 @@
 use super::sockets::{socket_covered_eth_links, SocketTopologyContext};
 use super::{BandwidthDemand, BandwidthLoad};
-use crate::model::{Interface, InterfaceKind, LoadedProject, SocketConnection};
-use crate::problems::{ResolvedInterfaceRoute, RouteKind, UnpackedInterface};
+use crate::model::{
+    Interface, InterfaceKind, LoadedProject, ServiceBinding, SocketConnection, Sourced,
+};
+use crate::problems::{Problem, ResolvedInterfaceRoute, RouteKind, Severity, UnpackedInterface};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,14 +12,15 @@ pub(super) enum SignalPacking<'a> {
         pdus: BTreeSet<&'a str>,
     },
     Structured {
-        total_bits: u64,
+        total_bits: u128,
         elements: Vec<(u64, BTreeSet<&'a str>)>,
     },
 }
 
 #[derive(Default)]
-pub(super) struct SignalPackingIndex<'a> {
+pub(crate) struct SignalPackingIndex<'a> {
     signals: BTreeMap<&'a str, SignalPacking<'a>>,
+    fixed_bytes: BTreeMap<&'a str, u128>,
 }
 
 impl<'a> SignalPackingIndex<'a> {
@@ -26,11 +29,18 @@ impl<'a> SignalPackingIndex<'a> {
         let mut opaque_pdus: BTreeMap<&'a str, BTreeSet<&'a str>> = BTreeMap::new();
         let mut element_pdus: BTreeMap<&'a str, BTreeSet<&'a str>> = BTreeMap::new();
 
+        let mut fixed_bytes = BTreeMap::new();
         for p in &project.pdus {
+            let mut counted = BTreeSet::new();
             for m in &p.item.mappings {
                 let Some(target) = signals.resolve(m) else {
                     continue;
                 };
+                // Multiple elements from one signal in this PDU share its payload.
+                if counted.insert(target.signal.id.as_str()) {
+                    *fixed_bytes.entry(target.signal.id.as_str()).or_default() +=
+                        u128::from(p.item.length_bytes.unwrap_or_default());
+                }
                 if let Some(element) = target.element {
                     element_pdus
                         .entry(element.id.as_str())
@@ -49,7 +59,11 @@ impl<'a> SignalPackingIndex<'a> {
         for signal in &project.interfaces {
             let s = &signal.item;
             if !s.data_elements.is_empty() {
-                let total_bits: u64 = s.data_elements.iter().map(|e| e.length_bits).sum();
+                let total_bits: u128 = s
+                    .data_elements
+                    .iter()
+                    .map(|e| u128::from(e.length_bits))
+                    .sum();
                 let elements = s
                     .data_elements
                     .iter()
@@ -72,7 +86,11 @@ impl<'a> SignalPackingIndex<'a> {
             }
         }
 
-        Self { signals: index }
+        Self { signals: index, fixed_bytes }
+    }
+
+    pub fn rate_hz(&self, signal: &Interface) -> (f64, f64) {
+        signal.pdu_rate_hz(self.fixed_bytes.get(signal.id.as_str()).copied())
     }
 
     pub fn pdu_ids(&self, signal: &str) -> BTreeSet<&'a str> {
@@ -86,7 +104,7 @@ impl<'a> SignalPackingIndex<'a> {
         }
     }
 
-    pub fn charge(
+    pub(super) fn charge(
         &self,
         load: &mut BandwidthLoad,
         signal: &str,
@@ -117,7 +135,7 @@ impl<'a> SignalPackingIndex<'a> {
                 total_bits,
                 elements,
             } => {
-                let mut unpacked_bits = 0u64;
+                let mut unpacked_bits = 0u128;
                 let mut any_packed = false;
                 for (bits, pdus) in elements {
                     let mut element_packed = false;
@@ -128,7 +146,7 @@ impl<'a> SignalPackingIndex<'a> {
                         }
                     }
                     if !element_packed {
-                        unpacked_bits += *bits;
+                        unpacked_bits += u128::from(*bits);
                     }
                 }
                 if !any_packed {
@@ -157,7 +175,7 @@ pub(crate) struct PackingCompletenessIndex<'a> {
     signal_packing: SignalPackingIndex<'a>,
     mapped_elements: BTreeSet<&'a str>,
     framed_segments: BTreeMap<String, BTreeSet<String>>,
-    bound_services: BTreeSet<&'a str>,
+    bound_services: BTreeMap<&'a str, &'a Sourced<ServiceBinding>>,
     sockets_by_pdu: BTreeMap<String, Vec<Cow<'a, SocketConnection>>>,
 }
 
@@ -188,14 +206,19 @@ impl<'a> PackingCompletenessIndex<'a> {
                 .or_default()
                 .insert(f.item.network.clone());
         }
-        let bound_services = project
-            .service_bindings
-            .iter()
-            .map(|sb| sb.item.interface.as_str())
-            .collect();
+        let mut bound_services: BTreeMap<&'a str, &'a Sourced<ServiceBinding>> = BTreeMap::new();
+        for sb in &project.service_bindings {
+            bound_services
+                .entry(sb.item.interface.as_str())
+                .or_insert(sb);
+        }
         let mut sockets_by_pdu: BTreeMap<String, Vec<Cow<'a, SocketConnection>>> = BTreeMap::new();
+        let invalid = super::sockets::forwarding_endpoints(project);
         for sc in &project.socket_connections {
             for pdu_id in &sc.item.pdus {
+                if invalid.contains_key(&(sc.item.id.as_str(), pdu_id.as_str())) {
+                    continue;
+                }
                 sockets_by_pdu
                     .entry(pdu_id.clone())
                     .or_default()
@@ -246,6 +269,8 @@ impl<'a> PackingCompletenessIndex<'a> {
     pub(crate) fn uncovered_eth_links<'t>(
         &self,
         pdu: &str,
+        producer: &str,
+        iface_vlan: Option<u16>,
         route: &ResolvedInterfaceRoute,
         topo: &SocketTopologyContext<'t>,
     ) -> BTreeSet<&'t str> {
@@ -263,12 +288,20 @@ impl<'a> PackingCompletenessIndex<'a> {
         let mut remaining = route_eth_links.clone();
         if let Some(sockets) = self.sockets_by_pdu.get(pdu) {
             for sc in sockets {
+                if topo.reversed_udp(
+                    sc,
+                    producer,
+                    route.traversed_links.iter().map(String::as_str),
+                ) {
+                    continue;
+                }
                 for link in socket_covered_eth_links(
                     sc,
+                    iface_vlan,
+                    route.vlan_id,
                     &traversed_net_set,
                     &route_eth_links,
-                    topo.links,
-                    topo.bindings,
+                    topo,
                 ) {
                     remaining.remove(link);
                 }
@@ -277,17 +310,70 @@ impl<'a> PackingCompletenessIndex<'a> {
         remaining
     }
 
-    fn check_service_packing(&self, iface: &Interface) -> Vec<String> {
-        if self.bound_services.contains(iface.id.as_str()) {
-            Vec::new()
-        } else {
-            vec!["missing ServiceBinding".to_string()]
+    fn check_service_packing(
+        &self,
+        iface: &Interface,
+        producer_node: &str,
+        consumers: &BTreeSet<&str>,
+        route: Option<&ResolvedInterfaceRoute>,
+        topo: &SocketTopologyContext<'_>,
+        problems: &mut Vec<Problem>,
+    ) -> Vec<String> {
+        let Some(source) = self.bound_services.get(iface.id.as_str()) else {
+            return vec!["missing ServiceBinding".to_string()];
+        };
+        let sb = &source.item;
+        let sb_id = &sb.id;
+        let mut reasons = Vec::new();
+        if sb.provider.node != producer_node {
+            reasons.push(format!(
+                "ServiceBinding '{sb_id}' needs provider '{producer_node}'"
+            ));
         }
+        let bound: BTreeSet<_> = sb.consumers.iter().map(|ep| ep.node.as_str()).collect();
+        let unexpected: Vec<_> = bound.difference(consumers).copied().collect();
+        if !unexpected.is_empty() {
+            reasons.push(format!(
+                "ServiceBinding '{sb_id}' has unexpected consumer Node(s): {}",
+                unexpected.join(", ")
+            ));
+        }
+        let missing: Vec<_> = consumers.difference(&bound).copied()
+            .filter(|&node| node != producer_node).collect();
+        if !missing.is_empty() {
+            reasons.push(format!(
+                "ServiceBinding '{sb_id}' is missing consumer endpoint(s) for Node(s): {}",
+                missing.join(", ")
+            ));
+        }
+        if !route.is_some_and(|route| {
+            topo.service_reachable(
+                route,
+                sb.network.as_deref(),
+                sb.vlan_id,
+                producer_node,
+                consumers.iter().copied(),
+            )
+        }) {
+            let message =
+                format!("ServiceBinding '{sb_id}' needs an Ethernet path to every consumer");
+            problems.push(Problem {
+                code: "invalid_service_route".into(),
+                severity: Severity::Error,
+                message: message.clone(),
+                entity_id: Some(sb.id.clone()),
+                file: Some(source.file.clone()),
+                line: source.span.map(|s| s.start_line),
+            });
+            reasons.push(message);
+        }
+        reasons
     }
 
     fn check_signal_packing(
         &self,
         iface: &Interface,
+        producer: &str,
         routes: &BTreeMap<String, ResolvedInterfaceRoute>,
         topo: &SocketTopologyContext<'a>,
     ) -> Vec<String> {
@@ -315,6 +401,7 @@ impl<'a> PackingCompletenessIndex<'a> {
             .get(&iface.id)
             .filter(|r| r.kind != RouteKind::Unrouted)
         else {
+            reasons.push("unresolved route between allocated Nodes".into());
             return reasons;
         };
 
@@ -327,7 +414,7 @@ impl<'a> PackingCompletenessIndex<'a> {
                 }
             }
 
-            let uncovered = self.uncovered_eth_links(pdu_id, route, topo);
+            let uncovered = self.uncovered_eth_links(pdu_id, producer, iface.vlan_id, route, topo);
             if !uncovered.is_empty() {
                 reasons.push(format!(
                     "PDU '{pdu_id}' is missing a SocketConnection on Ethernet segment ({})",
@@ -345,6 +432,7 @@ pub(super) fn compute_unpacked_interfaces<'a>(
     routes: &BTreeMap<String, ResolvedInterfaceRoute>,
     fn_to_node: &BTreeMap<&'a str, &'a str>,
     topo: &SocketTopologyContext<'a>,
+    problems: &mut Vec<Problem>,
 ) -> Vec<UnpackedInterface> {
     if !project.manifest.supports_v2_packing() {
         return Vec::new();
@@ -362,17 +450,25 @@ pub(super) fn compute_unpacked_interfaces<'a>(
         let Some(p_node) = iface.producer_id().and_then(|p| fn_to_node.get(p).copied()) else {
             continue;
         };
-        let has_remote_consumer = iface
+        let consumer_nodes: BTreeSet<_> = iface
             .consumers
             .iter()
-            .any(|c| fn_to_node.get(c.as_str()).is_some_and(|&cn| cn != p_node));
-        if !has_remote_consumer {
+            .filter_map(|c| fn_to_node.get(c.as_str()).copied())
+            .collect();
+        if consumer_nodes.iter().all(|&node| node == p_node) {
             continue;
         }
 
         let reasons = match iface.kind {
-            InterfaceKind::Service => index.check_service_packing(iface),
-            InterfaceKind::Signal => index.check_signal_packing(iface, routes, topo),
+            InterfaceKind::Service => index.check_service_packing(
+                iface,
+                p_node,
+                &consumer_nodes,
+                routes.get(&iface.id),
+                topo,
+                problems,
+            ),
+            InterfaceKind::Signal => index.check_signal_packing(iface, p_node, routes, topo),
         };
 
         if !reasons.is_empty() {

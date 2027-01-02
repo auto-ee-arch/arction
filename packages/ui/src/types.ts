@@ -743,7 +743,7 @@ export const ENTITY_KIND_LABELS: Record<EntityKind, string> = {
 
 export interface TraceabilityEntry {
   entity_id: string;
-  kind: EntityKind;
+  kind: EntityKind | "data_element" | "compute_partition";
   layer: EntityLayer;
   upstream: string[];
   downstream: string[];
@@ -971,6 +971,8 @@ export interface PagesModelBundle {
   inherited_link_ids?: string[];
   data_element_spans?: Record<string, SourceSpan>;
   partition_spans?: Record<string, SourceSpan>;
+  pdu_mapping_bits?: Record<string, Array<number | null>>;
+  socket_carrier_networks?: Record<string, string[]>;
   source_files?: Record<string, string>;
   unpacked_interfaces?: UnpackedInterface[];
   resolved_diagnostic_routes?: ResolvedDiagnosticRoute[];

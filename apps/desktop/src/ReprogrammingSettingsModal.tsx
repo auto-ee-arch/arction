@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { FieldHeader } from "./authoringFields";
 import { formatDesktopError, type ReprogrammingBudgetConfigInput } from "./ipc";
 import { ModalDiscardConfirm, useModalCloseGuard } from "./modalGuard";
@@ -22,19 +22,50 @@ export function ReprogrammingSettingsModal({
   onClose,
 }: Props) {
   const idPrefix = useId();
-  const initialEffStr = String(initialConfig.efficiency);
-  const initialWarnStr = String(initialConfig.warning_pct);
-  const initialErrStr = String(initialConfig.error_pct);
-
-  const [efficiency, setEfficiency] = useState(initialEffStr);
-  const [warningPct, setWarningPct] = useState(initialWarnStr);
-  const [errorPct, setErrorPct] = useState(initialErrStr);
+  const [baseline, setBaseline] = useState(initialConfig);
+  const [efficiency, setEfficiency] = useState(() => String(initialConfig.efficiency));
+  const [warningPct, setWarningPct] = useState(() => String(initialConfig.warning_pct));
+  const [errorPct, setErrorPct] = useState(() => String(initialConfig.error_pct));
+  const [diskChangedNotice, setDiskChangedNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const isDirty =
-    efficiency !== initialEffStr ||
-    warningPct !== initialWarnStr ||
-    errorPct !== initialErrStr;
+  const baselineEffStr = String(baseline.efficiency);
+  const baselineWarnStr = String(baseline.warning_pct);
+  const baselineErrStr = String(baseline.error_pct);
+
+  const effDirty = efficiency !== baselineEffStr;
+  const warnDirty = warningPct !== baselineWarnStr;
+  const errDirty = errorPct !== baselineErrStr;
+  const isDirty = effDirty || warnDirty || errDirty;
+
+  const latestSig = `${initialConfig.efficiency}|${initialConfig.warning_pct}|${initialConfig.error_pct}`;
+  const lastSigRef = useRef(latestSig);
+  const isDirtyRef = useRef(isDirty);
+  isDirtyRef.current = isDirty;
+
+  useEffect(() => {
+    if (lastSigRef.current === latestSig) return;
+    lastSigRef.current = latestSig;
+    if (!isDirtyRef.current) {
+      setBaseline(initialConfig);
+      setEfficiency(String(initialConfig.efficiency));
+      setWarningPct(String(initialConfig.warning_pct));
+      setErrorPct(String(initialConfig.error_pct));
+      setDiskChangedNotice(false);
+      setError(null);
+    } else {
+      setDiskChangedNotice(true);
+    }
+  }, [initialConfig, latestSig]);
+
+  const reloadFromDisk = () => {
+    setBaseline(initialConfig);
+    setEfficiency(String(initialConfig.efficiency));
+    setWarningPct(String(initialConfig.warning_pct));
+    setErrorPct(String(initialConfig.error_pct));
+    setDiskChangedNotice(false);
+    setError(null);
+  };
 
   const closeGuard = useModalCloseGuard({ isDirty, busy, onClose });
 
@@ -42,8 +73,7 @@ export function ReprogrammingSettingsModal({
   const warnId = `${idPrefix}-reprog-warn`;
   const errId = `${idPrefix}-reprog-err`;
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const submitSettings = async (overwriteDisk: boolean) => {
     setError(null);
     const eff = parseRequiredNum(efficiency);
     const warn = parseRequiredNum(warningPct);
@@ -58,16 +88,33 @@ export function ReprogrammingSettingsModal({
       return;
     }
 
+    const patch: ReprogrammingBudgetConfigInput = {};
+    if (overwriteDisk ? eff !== initialConfig.efficiency || effDirty : effDirty && eff !== baseline.efficiency) {
+      patch.efficiency = eff;
+    }
+    if (overwriteDisk ? warn !== initialConfig.warning_pct || warnDirty : warnDirty && warn !== baseline.warning_pct) {
+      patch.warning_pct = warn;
+    }
+    if (overwriteDisk ? err !== initialConfig.error_pct || errDirty : errDirty && err !== baseline.error_pct) {
+      patch.error_pct = err;
+    }
+
+    if (Object.keys(patch).length === 0) {
+      onClose();
+      return;
+    }
+
     try {
-      await onSave({
-        efficiency: eff,
-        warning_pct: warn,
-        error_pct: err,
-      });
+      await onSave(patch);
       onClose();
     } catch (caught: unknown) {
       setError(formatDesktopError(caught).message);
     }
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    await submitSettings(false);
   };
 
   return (
@@ -100,6 +147,35 @@ export function ReprogrammingSettingsModal({
         />
 
         <form className="arction-authoring-form" noValidate onSubmit={(e) => void handleSubmit(e)}>
+          {diskChangedNotice && (
+            <div
+              className="arction-authoring-error arction-authoring-disk-notice"
+              role="status"
+              data-testid="reprogramming-disk-changed-notice"
+            >
+              <div>
+                Reprogramming budget settings changed on disk while you have unsaved edits.
+              </div>
+              <div className="arction-authoring-section__quick-actions">
+                <button
+                  type="button"
+                  className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
+                  disabled={busy}
+                  onClick={reloadFromDisk}
+                >
+                  Reload from Disk
+                </button>
+                <button
+                  type="button"
+                  className="arction-desktop-btn arction-desktop-btn--sm"
+                  disabled={busy}
+                  onClick={() => void submitSettings(true)}
+                >
+                  Overwrite Disk
+                </button>
+              </div>
+            </div>
+          )}
           <p className="arction-muted">
             Writes <code>budgets.reprogramming</code> in <code>arction.yaml</code> while preserving comments and other sections.
           </p>

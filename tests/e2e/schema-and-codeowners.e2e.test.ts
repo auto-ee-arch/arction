@@ -128,6 +128,14 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
       expect(communication({socket_connections: [{...sockTcp, tcp: {overhead_factor: 0.9}}]})).toBe(false);
       expect(communication({socket_connections: [{...sockUdp, pdus: []}]})).toBe(false);
 
+      for (const tcp of [undefined, {}, { role: "server" }]) {
+        expect(communication({ socket_connections: [{ ...sockTcp, tcp, provider: sockUdp.provider }] })).toBe(false);
+      }
+      const client = { ...sockTcp, tcp: { role: "client" }, provider: sockUdp.provider };
+      expect(communication({ socket_connections: [client] })).toBe(false);
+      expect(communication({ socket_connections: [{ ...client, consumers: sockUdp.consumers }] })).toBe(true);
+      expect(communication({ socket_connections: [{ ...sockUdp, consumers: sockTcp.consumers }] })).toBe(false);
+
       const sbSomeip = {
         id: "sb-display",
         name: "Display SOME/IP",
@@ -148,6 +156,9 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
           eventgroups: [{ id: 1, name: "DisplayEvents", events: [0x8001] }],
         },
       };
+      expect(communication({ service_bindings: [{
+        ...sbSomeip, provider: { ...sbSomeip.provider, l4_port: "dynamic" },
+      }] })).toBe(false);
       const sbDds = {
         id: "sb-body",
         name: "Body DDS",
@@ -203,6 +214,10 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
         }),
       ).toBe(true);
       expect(validators["arction.schema.json"]({ schema_version: 2, rules: { udp_fragmentation: "error" } })).toBe(true);
+      const manifest = validators["arction.schema.json"];
+      expect(manifest({ schema_version: 1, rules: { unpacked_interface: "off" } })).toBe(false);
+      expect(manifest({ schema_version: 1, budgets: { reprogramming: {} } })).toBe(false);
+      expect(manifest({ schema_version: 1, rules: { unowned_element: "off" } })).toBe(true);
       for (const invalid of [{...lin, frame_id: 64}, {...lin, can_id: 5}, {...can, length_bytes: 9}, {...can, fd: false}]) {
         expect(communication({frames: [invalid]})).toBe(false);
       }
@@ -999,5 +1014,122 @@ interface_routes:
         ],
       }),
     ).toBe(false);
+  });
+
+  it("enforces cross-component CAN-FD DLC contract, u32 schema upper bounds, and Frame/ScheduleTable owner overrides (S5, S7, F9)", async () => {
+    const { CAN_CLASSIC_MAX_LENGTH_BYTES, CAN_FD_DLC_LENGTHS } = await import(
+      "../../packages/ui/src/busProtocol"
+    );
+    const schemasDir = path.join(zonalVehicle, ".arction/schemas");
+    const commSchema = JSON.parse(
+      fs.readFileSync(path.join(schemasDir, "communication.schema.json"), "utf-8"),
+    );
+    const validators = loadValidators(schemasDir);
+
+    // S7: Frontend CAN_FD_DLC_LENGTHS and CAN_CLASSIC_MAX_LENGTH_BYTES match Core JSON Schema exactly
+    expect(commSchema.definitions.CanFrame.properties.length_bytes.enum).toEqual([
+      ...CAN_FD_DLC_LENGTHS,
+    ]);
+    const classicRule = commSchema.definitions.CanFrame.allOf.find(
+      (r: { if?: { properties?: { fd?: { const?: boolean } } } }) =>
+        r.if?.properties?.fd?.const === false,
+    );
+    expect(classicRule.then.properties.length_bytes.maximum).toBe(CAN_CLASSIC_MAX_LENGTH_BYTES);
+
+    // S5: SOME/IP SD ttl_s and DDS depth enforce u32 max (4294967295 accepted, 4294967296 rejected)
+    const makeSomeIp = (ttl_s: number) => ({
+      service_bindings: [
+        {
+          id: "sb-ttl",
+          name: "TTL Test",
+          interface: "if-svc",
+          protocol: "someip",
+          provider: { node: "node-a", ip: "10.0.0.1", l4_port: 30500, l4_protocol: "udp" },
+          consumers: [{ node: "node-b", ip: "10.0.0.2", l4_port: "dynamic", l4_protocol: "udp" }],
+          someip: {
+            service_id: 1,
+            instance_id: 1,
+            major_version: 1,
+            minor_version: 0,
+            transport: "udp",
+            sd: { ttl_s },
+          },
+        },
+      ],
+    });
+    expect(validators["communication.schema.json"](makeSomeIp(4294967295))).toBe(true);
+    expect(validators["communication.schema.json"](makeSomeIp(4294967296))).toBe(false);
+
+    const makeDds = (depth: number) => ({
+      service_bindings: [
+        {
+          id: "sb-depth",
+          name: "Depth Test",
+          interface: "if-svc",
+          protocol: "dds",
+          provider: { node: "node-a", ip: "10.0.0.1", l4_port: 7400, l4_protocol: "udp" },
+          consumers: [{ node: "node-b", ip: "10.0.0.2", l4_port: "dynamic", l4_protocol: "udp" }],
+          dds: {
+            domain_id: 0,
+            topics: [
+              {
+                name: "Topic/A",
+                type_name: "MsgA",
+                qos: {
+                  reliability: "reliable",
+                  durability: "volatile",
+                  history: "keep_last",
+                  depth,
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(validators["communication.schema.json"](makeDds(4294967295))).toBe(true);
+    expect(validators["communication.schema.json"](makeDds(4294967296))).toBe(false);
+
+    // F9: CanFrame, LinFrame, and ScheduleTable accept explicit owner SlugId
+    expect(
+      validators["communication.schema.json"]({
+        frames: [
+          {
+            id: "frame-can-owned",
+            name: "Owned CAN",
+            network: "net-can",
+            pdu: "pdu-a",
+            length_bytes: 8,
+            can_id: 256,
+            id_format: "standard",
+            fd: true,
+            brs: true,
+            send_type: "cyclic",
+            cycle_ms: 20,
+            transmitter: "node-a",
+            owner: "team-adas",
+          },
+          {
+            id: "frame-lin-owned",
+            name: "Owned LIN",
+            network: "net-lin",
+            pdu: "pdu-b",
+            length_bytes: 4,
+            frame_id: 10,
+            publisher: "node-a",
+            owner: "team-body",
+          },
+        ],
+        schedule_tables: [
+          {
+            id: "sched-owned",
+            name: "Owned Schedule",
+            network: "net-lin",
+            owner: "team-body",
+            slots: [{ frame: "frame-lin-owned", delay_ms: 10 }],
+          },
+        ],
+      }),
+    ).toBe(true);
   });
 });

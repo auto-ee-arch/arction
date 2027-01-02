@@ -1164,3 +1164,26 @@ fn ldf_requires_receiver() {
     let dir=variant(&[("de-latch-pos, start_bit: 0, byte_order: little_endian}","de-latch-pos, start_bit: 0, byte_order: little_endian}\n      - {element: de-ctrl-mode, start_bit: 8, byte_order: little_endian}")],&[]);
     assert!(bus_text(&dir, "ldf").unwrap_err().contains("de-ctrl-mode"));
 }
+
+#[test]
+fn intel_dbc_requires_the_mapping_to_fit_the_frame() {
+    for start in [6, 7] {
+        let dir = variant(
+            &[("brs: true\n    length_bytes: 8", "brs: true\n    length_bytes: 1"),
+              ("start_bit: 0", &format!("start_bit: {start}"))],
+            &[("length_bits: 16", "length_bits: 2")],
+        );
+        let result = bus_text(&dir, "dbc");
+        if start == 6 {
+            assert!(result.unwrap().contains("de_radar_dist : 6|2@1+"));
+            continue;
+        }
+        assert!(result.unwrap_err().contains("de-radar-dist"));
+        let outdir = TempDir::new().unwrap();
+        let out = run_cli(&["build-pages", dir.path().to_str().unwrap(), "--out", outdir.path().to_str().unwrap()]);
+        assert!(out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("net-canfd"));
+        let model: Value = serde_json::from_slice(&fs::read(outdir.path().join("model.json")).unwrap()).unwrap();
+        assert_eq!(model["matrix_exports"]["buses"], serde_json::json!(["exports/net-lin.ldf"]));
+    }
+}

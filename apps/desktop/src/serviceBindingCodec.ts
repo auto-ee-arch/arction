@@ -110,25 +110,23 @@ export function fmtNum(n?: number | null): string {
 export function parseUintId(raw: string, label: string, max: number): number {
   const text = raw.trim();
   if (!text) throw new Error(`${label} is required.`);
-  if (!/^(?:0x[0-9a-fA-F]+|\d+)$/.test(text)) {
+  const n = unsignedValue(text);
+  if (n === null) {
     throw new Error(`${label} must be a non-negative integer (decimal or 0x hex).`);
   }
-  const n = text.toLowerCase().startsWith("0x")
-    ? Number.parseInt(text.slice(2), 16)
-    : Number(text);
   if (!Number.isSafeInteger(n) || n < 0 || n > max) {
     throw new Error(`${label} must be in 0..${max}.`);
   }
   return n;
 }
 
+function unsignedValue(text: string): number | null {
+  return /^(?:0x[0-9a-fA-F]+|\d+)$/.test(text) ? Number(text) : null;
+}
+
 export function tryParseUint(raw: string): number | null {
-  const text = raw.trim();
-  if (!text || !/^(?:0x[0-9a-fA-F]+|\d+)$/.test(text)) return null;
-  const n = text.toLowerCase().startsWith("0x")
-    ? Number.parseInt(text.slice(2), 16)
-    : Number(text);
-  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  const n = unsignedValue(raw.trim());
+  return Number.isSafeInteger(n) ? n : null;
 }
 
 function parseOptionalNumber(raw: string, label: string, positive = false): number | undefined {

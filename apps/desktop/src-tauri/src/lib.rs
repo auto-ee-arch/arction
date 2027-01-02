@@ -83,6 +83,7 @@ pub enum DesktopErrorCode {
     LayoutError,
     MutationError,
     FileError,
+    FileConflict,
     StateLockError,
     NoProjectOpen,
     WatcherInitFailed,
@@ -701,10 +702,15 @@ mod commands {
     pub async fn write_project_file(
         rel_path: String,
         content: String,
+        expected_content: String,
+        overwrite: Option<bool>,
         state: tauri::State<'_, DesktopState>,
     ) -> Result<ProjectFileWriteResponse, DesktopCommandError> {
         run_project_write(state, move |project_path, tracker| {
-            authoring::write_project_yaml_file(project_path, &rel_path, &content, Some(tracker))
+            authoring::write_project_yaml_file(
+                project_path, &rel_path, &content,
+                (!overwrite.unwrap_or(false)).then_some(expected_content.as_str()), Some(tracker),
+            )
         })
         .await
     }

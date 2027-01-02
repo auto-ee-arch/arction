@@ -16,6 +16,36 @@ type EthernetDraft = Pick<Ethernet,"gptp"> & Omit<PortEthernet & LinkEthernet, "
 type Scope = "network" | "port" | "link";
 type CanDraft = Partial<Record<keyof CanFd, string | number>>;
 
+function validateShaping({ qbv, cbs = [] }: NonNullable<PortEthernet["tsn"]>) {
+  const validQueue = (q: number) => Number.isInteger(q) && q >= 0 && q <= 7;
+  if (qbv) {
+    if (!Number.isInteger(qbv.cycle_us) || qbv.cycle_us < 1 || qbv.cycle_us > 4294967295) {
+      throw new Error("Enter a whole Qbv cycle between 1 and 4294967295 µs.");
+    }
+    if (!qbv.gates.length) throw new Error("Add at least one Qbv gate or disable Qbv.");
+    let end = 0;
+    for (const gate of [...qbv.gates].sort((a, b) => a.open_us - b.open_us)) {
+      if (!validQueue(gate.queue)) throw new Error("Choose a gate queue from 0 to 7.");
+      if (!Number.isInteger(gate.open_us) || !Number.isInteger(gate.close_us) ||
+          gate.open_us < 0 || gate.open_us >= gate.close_us || gate.close_us > qbv.cycle_us) {
+        throw new Error("Gate times must be whole µs with 0 ≤ open < close ≤ cycle.");
+      }
+      if (gate.open_us < end) throw new Error("Qbv gate windows must not overlap.");
+      end = gate.close_us;
+    }
+  }
+  const queues = new Set<number>();
+  let total = 0;
+  for (const { queue, idle_slope_pct: slope } of cbs) {
+    if (!validQueue(queue) || queues.has(queue)) throw new Error("Use unique CBS queues from 0 to 7.");
+    queues.add(queue);
+    total += slope;
+    if (!Number.isFinite(slope) || slope < 0 || slope > 100 || total - 100 > 1600 * Number.EPSILON) {
+      throw new Error("Enter CBS idle slopes from 0 to 100% totaling at most 100%.");
+    }
+  }
+}
+
 export function parseProtocol(key: string, raw: string, scope: Scope = "network"): Ethernet | LinkEthernet | PortEthernet | CanFd {
   if (key === "can_fd") {
     const fd: CanDraft = JSON.parse(raw);
@@ -69,6 +99,7 @@ export function parseProtocol(key: string, raw: string, scope: Scope = "network"
     };
   }
   if (scope === "port") {
+    if (eth.tsn) validateShaping(eth.tsn);
     const {vlan_network, pvid, tagged_vlans} = eth;
     return {
       ...(eth.tsn && {tsn:eth.tsn}),

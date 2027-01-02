@@ -246,7 +246,9 @@ function createFakeGithubApi(options?: {
     },
   };
 
+  const outputs: Record<string, string> = {};
   const core = {
+    setOutput: (key: string, value: string) => { outputs[key] = value; },
     info: (msg: string) => infos.push(msg),
     warning: (msg: string) => warnings.push(msg),
     setFailed: (msg: string) => {
@@ -257,6 +259,7 @@ function createFakeGithubApi(options?: {
   return {
     github,
     core,
+    outputs,
     comments,
     get createCalls() {
       return createCalls;
@@ -1112,6 +1115,104 @@ exec "${bin}" "$@"
       }
     } finally {
       fixture.cleanup();
+    }
+  });
+
+  it("keeps the full long impact report available when the sticky comment is shortened", async () => {
+    const step = getReviewStep(loadPrReviewWorkflow(), "publish-comment");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-review-large-"));
+    try {
+      const diff = path.join(dir, "diff.md");
+      const summary = path.join(dir, "summary.md");
+      const report = path.join(dir, "diff.json");
+      fs.writeFileSync(report, JSON.stringify({
+        direct_changes: [{ github_team: "@auto-ee-arch/platform" }],
+        impacted_teams: [{ github_team: "@auto-ee-arch/platform" }],
+      }));
+      fs.writeFileSync(diff, "- **Platform (platform, @auto-ee-arch/platform)**\n" + "- changed entity\n".repeat(4000) + "### Final impacted team\n");
+      const api = createFakeGithubApi();
+      await runGithubScriptStep(
+        String(step.with?.script),
+        { GITHUB_STEP_SUMMARY: summary, ARCTION_DIFF_MD_PATH: diff, ARCTION_DIFF_JSON_PATH: report },
+        api.github,
+        api.core,
+        {
+          repo: { owner: "auto-ee-arch", repo: "zonal-vehicle" },
+          payload: { pull_request: { number: 42 } },
+        },
+      );
+      expect(fs.readFileSync(summary, "utf8").endsWith("### Final impacted team\n")).toBe(true);
+      expect(api.comments[0].body.length).toBeLessThan(65536);
+      expect(api.comments[0].body).toContain("workflow run summary");
+      expect(api.comments[0].body).toContain("- changed entity");
+      expect(api.comments[0].body.split("@auto-ee-arch/platform")).toHaveLength(2);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps team mentions on creation and update despite oversized validation problems", async () => {
+    const step = getReviewStep(loadPrReviewWorkflow(), "publish-comment");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-review-mentions-"));
+    try {
+      const check = path.join(dir, "check.json");
+      const summary = path.join(dir, "summary.md");
+      const diff = path.join(dir, "diff.json");
+      fs.writeFileSync(check, JSON.stringify({
+        summary: { errors: 1, warnings: 0 }, status: "error",
+        problems: [{ severity: "error", code: "invalid", message: "x".repeat(70000) + "final problem" }],
+      }));
+      const api = createFakeGithubApi();
+      for (const team of ["platform", "power"]) {
+        fs.writeFileSync(diff, JSON.stringify({
+          direct_changes: [{ github_team: "@auto-ee-arch/adas" }],
+          impacted_teams: [{ github_team: "auto-ee-arch/adas" }, { github_team: "@auto-ee-arch/" + team }],
+        }));
+        await runGithubScriptStep(String(step.with?.script), {
+          ARCTION_CHECK_JSON_PATH: check, ARCTION_DIFF_JSON_PATH: diff,
+          ARCTION_AUTO_REQUEST_REVIEWERS: "false", GITHUB_STEP_SUMMARY: summary,
+          GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "auto-ee-arch/zonal-vehicle", GITHUB_RUN_ID: "32",
+        }, api.github, api.core, {
+          repo: { owner: "auto-ee-arch", repo: "zonal-vehicle" },
+          payload: { pull_request: { number: 42 } },
+        });
+        expect(api.comments).toHaveLength(1);
+        const body = api.comments[0].body;
+        expect(body.length).toBeLessThan(65536);
+        expect(body.split("@auto-ee-arch/adas")).toHaveLength(2);
+        expect(body).toContain("@auto-ee-arch/" + team);
+        expect(body).toContain("/actions/runs/32");
+        expect(api.reviewerRequests).toEqual([]);
+        expect(fs.readFileSync(summary, "utf8")).toContain("final problem");
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("publishes an artifact for a long impact report beyond the summary byte limit", async () => {
+    const workflow = loadPrReviewWorkflow();
+    const step = getReviewStep(workflow, "publish-comment");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-review-overflow-"));
+    try {
+      const diff = path.join(dir, "diff.md");
+      const summary = path.join(dir, "summary.md");
+      const content = "架构".repeat(180000) + "### Final impacted team";
+      fs.writeFileSync(diff, content);
+      const api = createFakeGithubApi();
+      await runGithubScriptStep(
+        String(step.with?.script),
+        { RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, ARCTION_DIFF_MD_PATH: diff },
+        api.github,
+        api.core,
+        { repo: { owner: "auto-ee-arch", repo: "zonal-vehicle" }, payload: {} },
+      );
+      expect(fs.readFileSync(summary, "utf8")).toContain("report artifact");
+      expect(fs.readFileSync(api.outputs.overflow_report, "utf8").includes(content)).toBe(true);
+      const upload = getReviewStep(workflow, "upload-review-report");
+      expect(upload.with?.path).toContain("steps.publish-comment.outputs.overflow_report");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 

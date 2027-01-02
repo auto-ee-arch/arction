@@ -677,8 +677,8 @@ socket_connections:
 
     // Expected loads:
     // - pdu-cam (variable): avg 320.0, peak 450.0 Mbps (on link-cam-zcu, link-zcu-sw, link-ccu-sw, net-eth)
-    // - pdu-radar (fixed 100 B UDP, VLAN 10): (100 + 8 + 20 + 22) * 8 * 100 / 1e6 = 0.12 Mbps (on link-zcu-sw, link-ccu-sw, net-eth)
-    // - pdu-plan (fixed 1460 B TCP, VLAN 10): (1460 + 20 + 20 + 22 + 0.5 * 64) * 8 * 100 / 1e6 = 1.2432 Mbps (on link-zcu-sw, link-ccu-sw, net-eth)
+    // - pdu-radar (fixed 100 B UDP, VLAN 10): (100 + 8 + 20 + 22) * 8 * 100 / 1e6 = 0.12 Mbps on net-eth
+    // - pdu-plan (fixed 1460 B TCP, VLAN 10): (1460 + 20 + 20 + 22 + 0.5 * 64) * 8 * 100 / 1e6 = 1.2432 Mbps on net-eth
     let expected_backbone_avg = 320.0 + 0.12 + 1.2432;
     let expected_backbone_peak = 450.0 + 0.12 + 1.2432;
 
@@ -686,10 +686,13 @@ socket_connections:
     assert!((net.avg_mbps - expected_backbone_avg).abs() < 1e-6, "net avg: {}", net.avg_mbps);
     assert!((net.peak_mbps - expected_backbone_peak).abs() < 1e-6, "net peak: {}", net.peak_mbps);
 
+    // Both links carry VLAN 10 untagged. UDP uses 146 bytes and TCP uses 1550 including ACKs.
+    let untagged_avg = 320.0 + 0.1168 + 1.24;
+    let untagged_peak = 450.0 + 0.1168 + 1.24;
     for link_id in ["link-zcu-sw", "link-ccu-sw"] {
         let link = &report.budgets.network.links[link_id];
-        assert!((link.avg_mbps - expected_backbone_avg).abs() < 1e-6, "{link_id} avg: {}", link.avg_mbps);
-        assert!((link.peak_mbps - expected_backbone_peak).abs() < 1e-6, "{link_id} peak: {}", link.peak_mbps);
+        assert!((link.avg_mbps - untagged_avg).abs() < 1e-6, "{link_id} avg: {}", link.avg_mbps);
+        assert!((link.peak_mbps - untagged_peak).abs() < 1e-6, "{link_id} peak: {}", link.peak_mbps);
     }
 
     // link-cam-zcu carries ONLY the camera stream (no double counting!)
@@ -1021,7 +1024,7 @@ socket_connections:
 
     let report = check_project(root);
     assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
-    // Shared-network Ethernet links and network must charge UDP overhead (0.12 Mbps each = 0.24 Mbps total),
+    // The aggregate network budget includes tagged UDP overhead (0.12 Mbps each = 0.24 Mbps total),
     // NOT v1 estimate (0.08 Mbps each).
     let expected_eth = 0.12 + 0.12;
     let net = &report.budgets.network.networks["net-eth-shared"];
@@ -1030,11 +1033,12 @@ socket_connections:
         "expected net-eth-shared avg {expected_eth}, got {}",
         net.avg_mbps
     );
+    let expected_untagged = 0.1168 + 0.1168;
     for link_id in ["link-zcu-eth", "link-ccu-eth"] {
         let link = &report.budgets.network.links[link_id];
         assert!(
-            (link.avg_mbps - expected_eth).abs() < 1e-6,
-            "expected {link_id} avg {expected_eth}, got {}",
+            (link.avg_mbps - expected_untagged).abs() < 1e-6,
+            "expected {link_id} avg {expected_untagged}, got {}",
             link.avg_mbps
         );
     }
@@ -1233,13 +1237,14 @@ socket_connections:
 }
 
 #[test]
-fn inferred_port_vlan_charges_8021q_l2_overhead() {
+fn inferred_vlan_charges_8021q_only_on_tagged_hops() {
     let comm = format!(
         r#"{BASE_PDUS}
 socket_connections:
   - id: sock-inferred-vlan
     name: Inferred VLAN UDP
     protocol: udp
+    priority: 6
     network: net-eth
     pdus: [pdu-radar]
     provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
@@ -1248,6 +1253,11 @@ socket_connections:
 "#
     );
     let dir = eth_project(2, "rules:\n  unpacked_interface: off\n", DEFAULT_NETWORKS, &comm);
+    // The switch receives untagged traffic on p1 and tags VLAN 10 towards the CCU.
+    let nodes_path = dir.path().join("physical/nodes/nodes.yaml");
+    let nodes = fs::read_to_string(&nodes_path).unwrap()
+        .replace("pvid: 10, tagged_vlans: [20]", "tagged_vlans: [10, 20]");
+    fs::write(nodes_path, nodes).unwrap();
     // Remove explicit vlan_id from if-radar-obj so route.vlan_id is inferred solely from port pvid: 10.
     let logical_path = dir.path().join("logical/adas.yaml");
     let logical = fs::read_to_string(&logical_path).unwrap().replacen(
@@ -1260,6 +1270,10 @@ socket_connections:
     let report = check_project(dir.path());
     assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
     assert_eq!(report.budgets.network.routes["if-radar-obj"].vlan_id, Some(10));
+    let links = &report.budgets.network.links;
+    // At 100 Hz, 146 bytes untagged costs 0.1168 Mbps and 150 bytes tagged costs 0.12.
+    assert!((links["link-zcu-sw"].avg_mbps - (320.0 + 1.168 + 0.1168)).abs() < 1e-6);
+    assert!((links["link-ccu-sw"].avg_mbps - (320.0 + 1.168 + 0.12)).abs() < 1e-6);
     // Expected on net-eth:
     //   if-cam-video (unpacked): 320.0
     //   if-plan-cmd (unpacked): 1460 * 8 * 100 / 1e6 = 1.168
@@ -1360,11 +1374,13 @@ fn assert_no_cross_layer_cycles(
         }
         if matches!(
             entry.kind,
-            EntityKind::Pdu
-                | EntityKind::Frame
-                | EntityKind::ScheduleTable
-                | EntityKind::SocketConnection
-                | EntityKind::ServiceBinding
+            arction_core::TraceKind::Entity(
+                EntityKind::Pdu
+                    | EntityKind::Frame
+                    | EntityKind::ScheduleTable
+                    | EntityKind::SocketConnection
+                    | EntityKind::ServiceBinding
+            )
         ) {
             let up = collect_transitive(traceability, id, true);
             let down = collect_transitive(traceability, id, false);
@@ -1768,4 +1784,405 @@ socket_connections:
         "expected addressing::validate_static to flag undeclared_vlan on explicit network, got {:?}",
         problems
     );
+}
+
+#[test]
+fn unicast_socket_rejects_forbidden_path_vlan_and_interface_vlan_conflict() {
+    // 1. Exact F3 case: Interface declares vlan_id: 10, Link restricts allowed_vlans: [10],
+    //    unicast SocketConnection declares vlan_id: 20 with valid VLAN 20 endpoint IPs.
+    let nets_restricted = DEFAULT_NETWORKS.replace(
+        "  - {id: link-zcu-ccu, name: ZCU-CCU, from_node: node-zcu, from_port: eth0, to_node: node-ccu, to_port: eth0, network: net-eth, max_bandwidth_mbps: 1000.0, domain: domain-platform}",
+        "  - {id: link-zcu-ccu, name: ZCU-CCU, from_node: node-zcu, from_port: eth0, to_node: node-ccu, to_port: eth0, network: net-eth, max_bandwidth_mbps: 1000.0, domain: domain-platform, ethernet: {allowed_vlans: [10]}}",
+    );
+    let comm_v20 = format!(
+        r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-bad-vlan
+    name: Conflicting VLAN 20 Socket
+    protocol: udp
+    network: net-eth
+    vlan_id: 20
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.20.0.20, l4_port: dynamic}}
+    consumers:
+      - {{node: node-ccu, ip: 10.20.0.10, l4_port: 5001}}
+"#
+    );
+    let dir1 = eth_project(2, "", &nets_restricted, &comm_v20);
+    let r1 = check_project(dir1.path());
+    assert!(
+        r1.problems.iter().any(|p| {
+            p.entity_id.as_deref() == Some("sock-bad-vlan")
+                && (p.code == "vlan_unreachable" || p.code == "vlan_conflict")
+        }),
+        "expected VLAN error on sock-bad-vlan, got {:?}",
+        r1.problems
+    );
+    assert!(
+        r1.problems.iter().any(|p| {
+            p.code == "unpacked_interface" && p.entity_id.as_deref() == Some("if-radar-obj")
+        }),
+        "socket on forbidden VLAN must not mark if-radar-obj as packed, got {:?}",
+        r1.problems
+    );
+
+    // 2. Interface omits vlan_id (no explicit hard constraint), link allows only [10],
+    //    unicast SocketConnection declares vlan_id: 20 -> must still fail vlan_unreachable!
+    let dir2 = eth_project(2, "", &nets_restricted, &comm_v20);
+    let logical_path = dir2.path().join("logical/adas.yaml");
+    let logical = fs::read_to_string(&logical_path).unwrap().replacen(
+        "  - id: if-radar-obj\n    name: Radar Objects\n    kind: signal\n    domain: domain-adas\n    producer: fn-zone\n    consumers: [fn-perc]\n    vlan_id: 10\n",
+        "  - id: if-radar-obj\n    name: Radar Objects\n    kind: signal\n    domain: domain-adas\n    producer: fn-zone\n    consumers: [fn-perc]\n",
+        1,
+    );
+    fs::write(&logical_path, logical).unwrap();
+    let r2 = check_project(dir2.path());
+    assert!(
+        r2.problems.iter().any(|p| {
+            p.entity_id.as_deref() == Some("sock-bad-vlan") && p.code == "vlan_unreachable"
+        }),
+        "unicast socket on path-forbidden VLAN 20 must emit vlan_unreachable, got {:?}",
+        r2.problems
+    );
+
+    // 3. Even if link permits BOTH [10, 20], Interface.vlan_id: 10 is a hard constraint so
+    //    SocketConnection.vlan_id: 20 must still be rejected!
+    let nets_both = DEFAULT_NETWORKS.replace(
+        "  - {id: link-zcu-ccu, name: ZCU-CCU, from_node: node-zcu, from_port: eth0, to_node: node-ccu, to_port: eth0, network: net-eth, max_bandwidth_mbps: 1000.0, domain: domain-platform}",
+        "  - {id: link-zcu-ccu, name: ZCU-CCU, from_node: node-zcu, from_port: eth0, to_node: node-ccu, to_port: eth0, network: net-eth, max_bandwidth_mbps: 1000.0, domain: domain-platform, ethernet: {allowed_vlans: [10, 20]}}",
+    );
+    let dir3 = eth_project(2, "", &nets_both, &comm_v20);
+    // Allow VLAN 20 on node ports too so only the Interface hard constraint conflicts
+    let nodes_path = dir3.path().join("physical/nodes/nodes.yaml");
+    let nodes_src = fs::read_to_string(&nodes_path)
+        .unwrap()
+        .replace("pvid: 10", "pvid: 10, tagged_vlans: [20]");
+    fs::write(&nodes_path, nodes_src).unwrap();
+    let r3 = check_project(dir3.path());
+    assert!(
+        r3.problems.iter().any(|p| {
+            p.entity_id.as_deref() == Some("sock-bad-vlan") && p.code == "vlan_conflict"
+        }),
+        "socket VLAN 20 conflicting with Interface.vlan_id 10 must emit vlan_conflict, got {:?}",
+        r3.problems
+    );
+}
+
+#[test]
+fn split_variable_stream_charges_each_resource_once() {
+    let dir = eth_project(
+        2,
+        "rules: {unpacked_interface: off}",
+        DEFAULT_NETWORKS,
+        r#"pdus:
+  - id: pdu-a
+    name: A
+    length_kind: variable
+    max_length_bytes: 512
+    mappings: [{element: de-a, start_bit: 0, byte_order: little_endian}]
+  - id: pdu-b
+    name: B
+    length_kind: variable
+    max_length_bytes: 512
+    mappings: [{element: de-b, start_bit: 0, byte_order: little_endian}]
+socket_connections:
+  - id: sock-cam
+    name: Camera
+    protocol: udp
+    network: net-eth
+    pdus: [pdu-a, pdu-b]
+    provider: {node: node-cam, ip: 10.10.0.21, l4_port: dynamic}
+    consumers: [{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}]
+"#,
+    );
+    let path = dir.path().join("logical/adas.yaml");
+    let source = fs::read_to_string(&path).unwrap();
+    let mut camera = source
+        .split("  - id: if-radar-obj")
+        .next()
+        .unwrap()
+        .to_string();
+    camera.push_str("    data_elements:\n      - {id: de-a, name: A, type: uint, length_bits: 32}\n      - {id: de-b, name: B, type: uint, length_bits: 32}\n");
+    fs::write(path, camera).unwrap();
+    let report = check_project(dir.path());
+    let budget = &report.budgets.network;
+    for load in [&budget.networks["net-eth"], &budget.links["link-cam-zcu"]] {
+        assert_eq!((load.avg_mbps, load.peak_mbps), (320., 450.));
+    }
+    assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
+
+    // Loss of one carrier must not add another half-stream on top of the explicit total.
+    let path = dir.path().join("communication/sockets.yaml");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(
+        path,
+        source.replace("pdus: [pdu-a, pdu-b]", "pdus: [pdu-a]"),
+    )
+    .unwrap();
+    let partial = check_project(dir.path());
+    let load = &partial.budgets.network.networks["net-eth"];
+    assert_eq!((load.avg_mbps, load.peak_mbps), (320., 450.));
+    assert!(partial
+        .problems
+        .iter()
+        .any(|p| p.code == "partially_packed"));
+}
+
+#[test]
+fn oversized_udp_datagram_reports_exact_size_without_wrapping() {
+    let comm = format!(
+        r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-radar
+    name: Radar
+    protocol: udp
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
+    consumers: [{{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}}]
+"#
+    )
+    .replace("length_bytes: 100", "length_bytes: 18446744073709551615");
+    let dir = eth_project(2, "", DEFAULT_NETWORKS, &comm);
+    let report = check_project(dir.path());
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.code == "udp_fragmentation" && p.message.contains("18446744073709551643 B")));
+}
+
+#[test]
+fn reversed_udp_cannot_cover_a_producer_to_consumer_route() {
+    let dir = eth_project(
+        2,
+        "",
+        DEFAULT_NETWORKS,
+        &format!(
+            r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-reversed
+    name: Reversed camera
+    protocol: udp
+    pdus: [pdu-cam]
+    provider: {{node: node-ccu, ip: 10.10.0.10, l4_port: dynamic}}
+    consumers: [{{node: node-cam, ip: 10.10.0.21, l4_port: 5000}}]
+"#
+        ),
+    );
+    let report = check_project(dir.path());
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.code == "invalid_udp_direction"
+            && p.entity_id.as_deref() == Some("sock-reversed")));
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.code == "unpacked_interface" && p.entity_id.as_deref() == Some("if-cam-video")));
+}
+
+#[test]
+fn inferred_network_checks_queue_priority() {
+    let comm = format!(
+        r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-radar
+    name: Radar
+    protocol: udp
+    priority: 7
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
+    consumers: [{{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}}]
+"#
+    );
+    let dir = eth_project(2, "", DEFAULT_NETWORKS, &comm);
+    let report = check_project(dir.path());
+    assert!(report.problems.iter().any(|p| p.code == "undeclared_queue"
+        && p.entity_id.as_deref() == Some("sock-radar")));
+}
+
+#[test]
+fn a_forwarding_switch_cannot_split_a_socket_segment() {
+    let comm = format!(
+        r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-radar
+    name: Radar
+    protocol: udp
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
+    consumers: [{{node: node-sw, ip: 10.10.0.40, l4_port: 5000}}]
+  - id: sock-next
+    name: Next hop
+    protocol: udp
+    pdus: [pdu-radar]
+    provider: {{node: node-sw, ip: 10.10.0.40, l4_port: dynamic}}
+    consumers: [{{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}}]
+"#
+    );
+    let dir = eth_project(2, "", DEFAULT_NETWORKS, &comm);
+    let report = check_project(dir.path());
+    assert!(report.problems.iter().any(|p| p.code == "unpacked_interface"
+        && p.entity_id.as_deref() == Some("if-radar-obj")));
+    assert!(report.problems.iter().any(|p| p.code == "invalid_socket_endpoint"
+        && p.entity_id.as_deref() == Some("sock-next")));
+}
+
+#[test]
+fn local_pdus_do_not_authorize_transit_at_a_switch() {
+    let comm = format!(r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-next
+    name: Next hop
+    protocol: tcp
+    pdus: [pdu-radar, pdu-cam]
+    provider: {{node: node-sw, ip: 10.10.0.40, l4_port: dynamic}}
+    consumers: [{{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}}]
+  - id: sock-first
+    name: First hop
+    protocol: tcp
+    pdus: [pdu-radar, pdu-plan]
+    provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
+    consumers: [{{node: node-sw, ip: 10.10.0.40, l4_port: 5000}}]
+"#);
+    let dir = eth_project(2, "", DEFAULT_NETWORKS, &comm);
+    let alloc = dir.path().join("allocations/alloc.yaml");
+    fs::write(&alloc, fs::read_to_string(&alloc).unwrap()
+        .replace("node-cam", "node-sw")
+        .replace("fn-plan, node: node-ccu", "fn-plan, node: node-sw")).unwrap();
+    let report = check_project(dir.path());
+    assert_eq!(report.problems.iter().filter(|p| p.code == "invalid_socket_endpoint").count(), 2);
+    assert!(report.problems.iter().any(|p| p.code == "unpacked_interface"
+        && p.entity_id.as_deref() == Some("if-radar-obj")));
+    assert!((report.budgets.network.links["link-ccu-sw"].avg_mbps - 320.08).abs() < 1e-6);
+}
+
+#[test]
+fn disconnected_mapped_signal_stays_in_setup_guide_even_when_rule_is_off() {
+    for rules in ["", "rules:\n  unpacked_interface: off\n"] {
+        let networks = DEFAULT_NETWORKS.lines().filter(|l| !l.contains("link-ccu-sw"))
+            .collect::<Vec<_>>().join("\n");
+        let dir = eth_project(2, rules, &networks, BASE_PDUS);
+        let report = check_project(dir.path());
+        assert_eq!(report.problems.iter().any(|p| p.code == "unpacked_interface"
+            && p.entity_id.as_deref() == Some("if-radar-obj")), rules.is_empty());
+        let bundle = build_pages_bundle(dir.path()).unwrap();
+        assert!(bundle.unpacked_interfaces.unwrap().iter().any(|u|
+            u.interface_id == "if-radar-obj" && u.reasons.iter().any(|r| r.contains("route"))));
+    }
+}
+
+#[test]
+fn parallel_links_to_another_consumer_are_not_socket_coverage() {
+    let extra = "  - {id: link-backup, name: Backup, from_node: node-cam, from_port: eth2, to_node: node-zcu, to_port: eth2, max_bandwidth_mbps: 1000.0, domain: domain-adas}\n";
+    let comm = format!(r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-next
+    name: Next hop
+    protocol: udp
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
+    consumers: [{{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}}]
+"#);
+    let dir = eth_project(2, "", &format!("{DEFAULT_NETWORKS}{extra}"), &comm);
+    let root = dir.path();
+    let nodes = root.join("physical/nodes/nodes.yaml");
+    fs::write(&nodes, fs::read_to_string(&nodes).unwrap().replace("    ports:\n", "    ports:\n      - {id: eth2, technology: ethernet, ethernet: {vlan_network: net-eth, pvid: 10}}\n")).unwrap();
+    let logical = root.join("logical/adas.yaml");
+    let text = fs::read_to_string(&logical).unwrap();
+    fs::write(&logical, text.replace("producer: fn-zone\n    consumers: [fn-perc]", "producer: fn-zone\n    consumers: [fn-perc, fn-cam]\n    tsn_stream: {stream_id: radar, traffic_class: 6}")).unwrap();
+    fs::write(root.join("allocations/routes.yaml"), r#"interface_routes:
+  - id: route-radar
+    domain: domain-adas
+    interface: if-radar-obj
+    path: [link-cam-zcu]
+    redundant_paths: [[link-backup]]
+    shared_points: [node-zcu, node-cam]
+  - id: route-ccu
+    domain: domain-adas
+    interface: if-radar-obj
+    path: [link-zcu-sw, link-ccu-sw]
+"#).unwrap();
+    let report = check_project(root);
+    let route = &report.budgets.network.routes["if-radar-obj"];
+    assert_eq!(route.traversed_links.len(), 4, "{:?}", report.problems);
+    assert!(report.problems.iter().any(|p| p.code == "unpacked_interface"
+        && p.message.contains("link-backup")));
+    assert!((report.budgets.network.links["link-backup"].avg_mbps - 0.08).abs() < 1e-6);
+}
+
+#[test]
+fn split_fixed_udp_charges_each_resource_once() {
+    let dir = eth_project(
+        2,
+        "rules: {unpacked_interface: off}",
+        DEFAULT_NETWORKS,
+        r#"pdus:
+  - id: pdu-a
+    name: A
+    length_kind: fixed
+    length_bytes: 100
+    mappings: [{element: de-a, start_bit: 0, byte_order: little_endian}]
+  - id: pdu-b
+    name: B
+    length_kind: fixed
+    length_bytes: 100
+    mappings: [{element: de-b, start_bit: 0, byte_order: little_endian}]
+socket_connections:
+  - id: sock-cam
+    name: Camera
+    protocol: udp
+    network: net-eth
+    pdus: [pdu-a, pdu-b]
+    provider: {node: node-cam, ip: 10.10.0.21, l4_port: dynamic}
+    consumers: [{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}]
+"#,
+    );
+    let path = dir.path().join("logical/adas.yaml");
+    let source = fs::read_to_string(&path).unwrap();
+    let mut camera = source
+        .split("  - id: if-radar-obj")
+        .next()
+        .unwrap()
+        .to_string();
+    camera.push_str("    data_elements:\n      - {id: de-a, name: A, type: uint, length_bits: 32}\n      - {id: de-b, name: B, type: uint, length_bits: 32}\n");
+    fs::write(path, camera.replace("320.0", "1.0").replace("450.0", "2.0")).unwrap();
+    let report = check_project(dir.path());
+    assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
+    let budget = &report.budgets.network;
+    // 625 pairs per second. Each datagram costs 146 bytes untagged, 150 tagged.
+    for (load, avg) in [(&budget.networks["net-eth"], 1.5), (&budget.links["link-cam-zcu"], 1.46)] {
+        assert!((load.avg_mbps - avg).abs() < 1e-6, "{}", load.avg_mbps);
+        assert!((load.peak_mbps - 2. * avg).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn legacy_pdu_domain_cannot_redirect_ownership_or_socket_fallback() {
+    let comm = format!("{}\nsocket_connections:
+  - id: video
+    name: Video
+    protocol: udp
+    pdus: [pdu-cam]
+    provider: {{node: node-cam, ip: 10.10.0.21, l4_port: dynamic}}
+    consumers: [{{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}}]
+", BASE_PDUS.split("  - id: pdu-radar").next().unwrap().replace("name: Camera Video", "name: Camera Video\n    domain: domain-platform"));
+    let dir = eth_project(2, "", DEFAULT_NETWORKS, &comm);
+    let root = dir.path();
+    let teams = root.join("teams.yaml");
+    fs::write(&teams, fs::read_to_string(&teams).unwrap()
+        .replace("name: Platform}", "name: Platform, github_team: '@ee/platform'}")
+        .replace("name: ADAS}", "name: ADAS, github_team: '@ee/adas'}")
+        .replace("name: Override}", "name: Override, github_team: '@ee/override'}")).unwrap();
+    let report = check_project(root);
+    for id in ["video", "pdu-cam"] {
+        assert_eq!(report.resolved_owners[id], "team-adas");
+    }
+    assert!(report.problems.iter().any(|p| p.code == "ignored_ownership_domain"));
+    assert_eq!(build_pages_bundle(root).unwrap().model.pdus[0].item.domain.as_deref(), Some("domain-adas"));
+    let owners = arction_core::generate_codeowners(root).unwrap();
+    assert!(owners.content.contains("/communication/sockets.yaml @ee/adas\n"), "{}", owners.content);
+    fs::write(root.join("communication/sockets.yaml"), comm.replace("domain: domain-platform", "domain: domain-platform\n    owner: team-override")).unwrap();
+    let explicit = check_project(root);
+    assert_eq!(explicit.resolved_owners["pdu-cam"], "team-override");
+    assert_eq!(explicit.resolved_owners["video"], "team-adas");
 }

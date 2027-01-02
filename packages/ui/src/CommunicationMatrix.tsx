@@ -1,12 +1,15 @@
+import { ProblemPills } from "./communication/ProblemPills";
 import { useEffect, useState } from "react";
-import { isCanBusNetwork, isLinBusNetwork } from "./busProtocol";
+import { canDlcCode, isCanBusNetwork, isLinBusNetwork } from "./busProtocol";
 import { isMulticastIp } from "./ipAddressing";
-import { formatVlanWithSubnet } from "./vlan";
+import { formatCalculated } from "./format";
+import { carrierVlanLabel } from "./vlan";
 import type { IndexedEntity } from "./search";
 import {
   formatDdsQosSummary,
   formatHexId,
   formatMemberBandwidth,
+  formatSdEndpoint,
 } from "./communication/serviceFormat";
 import {
   DiagnosticsMatrixTab,
@@ -46,25 +49,6 @@ const MATRIX_TABS: Array<{ id: MatrixTab; label: string }> = [
   { id: "diagnostics", label: "Diagnostics" },
 ];
 
-function ProblemPills({ problems }: { problems: Problem[] }) {
-  if (!problems.length) {
-    return <span className="arction-matrix-pill arction-matrix-pill--ok">OK</span>;
-  }
-  return (
-    <div className="arction-matrix-problems">
-      {problems.map((p, i) => (
-        <span
-          key={`${p.code}:${i}`}
-          title={p.message}
-          className={`arction-matrix-pill arction-matrix-pill--${p.severity === "error" ? "err" : "warn"}`}
-        >
-          {p.code}
-        </span>
-      ))}
-    </div>
-  );
-}
-
 function serviceMatchesNetworkId(
   sb: ServiceBinding,
   netId: string,
@@ -76,7 +60,7 @@ function serviceMatchesNetworkId(
 }
 
 function dlc(bytes: number) {
-  return [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64].indexOf(bytes);
+  return canDlcCode(bytes);
 }
 
 function EndpointCell({ ep }: { ep: SocketEndpoint | ServiceEndpoint }) {
@@ -109,9 +93,20 @@ function socketMatchesNetworkId(
   pdus: Map<string, NonNullable<PagesModelBundle["model"]["pdus"]>[number]>,
   elements: Map<string, { s: PagesModelBundle["model"]["interfaces"][number]; e: NonNullable<PagesModelBundle["model"]["interfaces"][number]["data_elements"]>[number] }>,
   routes: PagesModelBundle["budgets"]["network"]["routes"],
+  socketCarrierNetworks?: PagesModelBundle["socket_carrier_networks"],
+  networksById?: Map<string, PagesModelBundle["model"]["networks"][number]>,
 ): boolean {
   if (!netId) return true;
   if (sc.network) return sc.network === netId;
+  if (socketCarrierNetworks && Object.prototype.hasOwnProperty.call(socketCarrierNetworks, sc.id)) {
+    return socketCarrierNetworks[sc.id].includes(netId);
+  }
+  if (networksById) {
+    const net = networksById.get(netId);
+    if (!net || !isEthernetNetwork(net)) {
+      return false;
+    }
+  }
   for (const pduId of sc.pdus) {
     const pdu = pdus.get(pduId);
     for (const m of pdu?.mappings ?? []) {
@@ -169,9 +164,19 @@ export function CommunicationMatrix({
       const elemMap = new Map(
         model.interfaces.flatMap((s) => (s.data_elements ?? []).map((e) => [e.id, { s, e }] as const)),
       );
+      const netMap = new Map(model.networks.map((n) => [n.id, n]));
       setTab("socket");
       setNetwork((prev) =>
-        prev && !socketMatchesNetworkId(matchedSocket, prev, pduMap, elemMap, bundle.budgets.network.routes)
+        prev &&
+        !socketMatchesNetworkId(
+          matchedSocket,
+          prev,
+          pduMap,
+          elemMap,
+          bundle.budgets.network.routes,
+          bundle.socket_carrier_networks,
+          netMap,
+        )
           ? ""
           : prev,
       );
@@ -233,7 +238,9 @@ export function CommunicationMatrix({
     model.links,
     model.pdus,
     model.interfaces,
+    model.networks,
     bundle.budgets.network.routes,
+    bundle.socket_carrier_networks,
     bundle.resolved_diagnostic_routes,
     bundle.derived_diagnostic_can_rows,
   ]);
@@ -252,7 +259,17 @@ export function CommunicationMatrix({
   const schedules = (model.schedule_tables ?? []).filter(matches);
 
   const sockets = (model.socket_connections ?? []).filter(
-    (sc) => ids.has(sc.id) && socketMatchesNetworkId(sc, active, pdus, elements, bundle.budgets.network.routes),
+    (sc) =>
+      ids.has(sc.id) &&
+      socketMatchesNetworkId(
+        sc,
+        active,
+        pdus,
+        elements,
+        bundle.budgets.network.routes,
+        bundle.socket_carrier_networks,
+        networksById,
+      ),
   );
   const someipBindings = (model.service_bindings ?? []).filter(
     (sb) =>
@@ -268,10 +285,21 @@ export function CommunicationMatrix({
   );
 
   function row(frame: Frame, mapping?: SignalMapping, index = 0) {
+    const pdu = pdus.get(frame.pdu);
     const target = mapping?.element ? elements.get(mapping.element) : undefined;
     const element = target?.e;
     const signal = target?.s ?? signals.get(mapping?.interface ?? "");
-    const width = element?.length_bits ?? (signal?.payload_bytes ?? frame.length_bytes) * 8;
+    const derivedWidth = mapping ? bundle.pdu_mapping_bits?.[frame.pdu]?.[index] : undefined;
+    const reservedBits = (pdu?.e2e?.reserved_bits ?? 0) + (pdu?.secoc?.reserved_bits ?? 0);
+    const fallbackUsableBits = Math.max(
+      0,
+      ((pdu?.length_kind === "variable" ? pdu.max_length_bytes : pdu?.length_bytes) ?? frame.length_bytes) * 8 -
+        reservedBits,
+    );
+    const width =
+      derivedWidth ??
+      element?.length_bits ??
+      (signal?.payload_bytes != null ? signal.payload_bytes * 8 : fallbackUsableBits);
     const sender = "publisher" in frame ? frame.publisher : frame.transmitter;
     const receivers = new Set<string>();
     const route = signal && bundle.budgets.network.routes[signal.id];
@@ -361,11 +389,6 @@ export function CommunicationMatrix({
     const target = mapping?.element ? elements.get(mapping.element) : undefined;
     const element = target?.e;
     const signal = target?.s ?? signals.get(mapping?.interface ?? "");
-    const net = sc.network ? networksById.get(sc.network) : undefined;
-    const vlan =
-      sc.vlan_id != null
-        ? net?.ethernet?.vlans.find((v) => v.id === sc.vlan_id)
-        : undefined;
     const pduSize = pdu
       ? pdu.length_kind === "variable"
         ? `variable (max ${pdu.max_length_bytes ?? "?"} B)`
@@ -406,9 +429,7 @@ export function CommunicationMatrix({
         <td>
           {sc.network ?? "—"}
           <small>
-            {sc.vlan_id != null
-              ? formatVlanWithSubnet(vlan, sc.vlan_id)
-              : "Untagged"}
+            {carrierVlanLabel(bundle, sc) ?? "Untagged"}
             {sc.priority != null && ` · PCP ${sc.priority}`}
           </small>
         </td>
@@ -431,7 +452,7 @@ export function CommunicationMatrix({
               ? `${element.id} · bit ${mapping?.start_bit ?? 0} (${element.length_bits} bits)`
               : signal
                 ? signal.avg_mbps != null && signal.peak_mbps != null
-                  ? `${signal.id} · ${signal.avg_mbps}/${signal.peak_mbps} Mbps`
+                  ? `${signal.id}${formatMemberBandwidth(signal.avg_mbps, signal.peak_mbps)}`
                   : signal.id
                 : ""}
           </small>
@@ -450,13 +471,12 @@ export function CommunicationMatrix({
 
   function someipRows(sb: ServiceBinding) {
     const s = sb.someip;
-    const net = sb.network ? networksById.get(sb.network) : undefined;
-    const vlan = sb.vlan_id != null ? net?.ethernet?.vlans.find((v) => v.id === sb.vlan_id) : undefined;
+    const vlan = carrierVlanLabel(bundle, sb);
     const iface = signals.get(sb.interface);
     const sbProblems = problemsByEntity.get(sb.id) ?? [];
     const sdSummary = s?.sd
       ? [
-          s.sd.multicast_ip ? `SD ${s.sd.multicast_ip}${s.sd.port ? `:${s.sd.port}` : ""}` : "SD",
+          ["SD", formatSdEndpoint(s.sd)].filter(Boolean).join(" "),
           s.sd.ttl_s != null ? `TTL ${s.sd.ttl_s}s` : null,
         ].filter(Boolean).join(" · ")
       : "";
@@ -530,7 +550,7 @@ export function CommunicationMatrix({
             {iface?.name ?? sb.interface}
             <small>
               {sb.network ?? "—"}
-              {sb.vlan_id != null ? ` · ${formatVlanWithSubnet(vlan, sb.vlan_id)}` : ""}
+              {vlan ? ` · ${vlan}` : ""}
               {sdSummary ? ` · ${sdSummary}` : ""}
             </small>
           </td>
@@ -570,8 +590,7 @@ export function CommunicationMatrix({
   }
 
   function ddsRow(sb: ServiceBinding, topic?: DdsTopic, index = 0) {
-    const net = sb.network ? networksById.get(sb.network) : undefined;
-    const vlan = sb.vlan_id != null ? net?.ethernet?.vlans.find((v) => v.id === sb.vlan_id) : undefined;
+    const vlan = carrierVlanLabel(bundle, sb);
     const iface = signals.get(sb.interface);
     const sbProblems = problemsByEntity.get(sb.id) ?? [];
     const bw = topic ? formatMemberBandwidth(topic.avg_mbps, topic.peak_mbps) : "";
@@ -605,7 +624,7 @@ export function CommunicationMatrix({
           {iface?.name ?? sb.interface}
           <small>
             {sb.network ?? "—"}
-            {sb.vlan_id != null ? ` · ${formatVlanWithSubnet(vlan, sb.vlan_id)}` : ""}
+            {vlan ? ` · ${vlan}` : ""}
           </small>
         </td>
         <td>
@@ -852,10 +871,10 @@ export function CommunicationMatrix({
                           </button>
                         </td>
                         <td>{t.network}</td>
-                        <td>{Number(cycle.toFixed(6))} ms</td>
+                        <td>{formatCalculated(cycle)} ms</td>
                         <td>{slot ? i + 1 : "—"}</td>
                         <td>{slot?.frame}</td>
-                        <td>{slot && `${slot.delay_ms} ms`}</td>
+                        <td>{slot && `${formatCalculated(slot.delay_ms)} ms`}</td>
                       </tr>
                     ));
                   })}

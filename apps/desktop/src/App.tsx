@@ -8,7 +8,8 @@ import {
   type InspectorAuthoringContext,
   type Problem,
 } from "@arction/ui";
-import { useCallback, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
+import { findEntity } from "./entitySources";
 import { AutoPackModal } from "./AutoPackModal";
 import { createActionsByView, resolveCanvasConnectDraft } from "./canvasConnect";
 import { DesktopEmptyState } from "./DesktopEmptyState";
@@ -55,6 +56,8 @@ export function App({ backend }: AppProps) {
   const [activeView, setActiveView] = useState<ArctionViewId>("communication");
   const [selectedPowerMode, setSelectedPowerMode] = useState<string | null>(null);
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
+  const inspectorDraft = useRef<string | null>(null);
+  const [recovered, setRecovered] = useState<{ id: string; text: string }[]>([]);
   const [entityDraft, setEntityDraft] = useState<EntityDraftSeed | null>(null);
   const [autoPackSession, setAutoPackSession] = useState<{ interfaceId?: string } | null>(null);
   const [layout, setLayout] = useState<LayoutSession | null>(null);
@@ -72,6 +75,8 @@ export function App({ backend }: AppProps) {
     backend: resolvedBackend,
     onProjectOpened: (openedSnapshot) => {
       setSelectedEntityId(null);
+      inspectorDraft.current = null;
+      setRecovered([]);
       setLocateRequest(undefined);
       setSelectedPowerMode(null);
       setEntityDraft(null);
@@ -287,6 +292,7 @@ export function App({ backend }: AppProps) {
     (ctx: InspectorAuthoringContext) => (
       <EntityAuthoringForm
         key={ctx.entityId}
+        onDraftChange={text => { inspectorDraft.current = text; }}
         model={ctx.model}
         entityId={ctx.entityId}
         activePowerMode={ctx.activePowerMode}
@@ -382,6 +388,15 @@ export function App({ backend }: AppProps) {
         onActivePowerModeChange={setSelectedPowerMode}
         noticeBanner={
           <>
+            {recovered.map(({ id, text }, index) => (
+              <div role="alert" key={index}>
+                {id} was removed or renamed. Copy your unsaved fields before discarding.
+                <textarea readOnly aria-label={`Recovered draft for ${id}`} value={text} />
+                <button type="button" onClick={() => setRecovered(items => items.filter((_, i) => i !== index))}>
+                  Discard recovered draft
+                </button>
+              </div>
+            ))}
             <DesktopNoticeBanner
               hasOpenProject={Boolean(snapshot)}
               reloadError={project.reloadError}
@@ -448,6 +463,11 @@ export function App({ backend }: AppProps) {
         }
         selectedEntityId={selectedEntityId}
         onSelectedEntityChange={id => {
+          const text = inspectorDraft.current;
+          if (!id && selectedEntityId && text && snapshot && !findEntity(snapshot.bundle, selectedEntityId)) {
+            setRecovered(items => [...items, { id: selectedEntityId, text }]);
+            inspectorDraft.current = null;
+          }
           setSelectedEntityId(id);
           if (id && activeView === "matrix") handleJumpToYaml();
         }}

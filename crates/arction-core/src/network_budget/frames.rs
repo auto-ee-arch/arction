@@ -59,7 +59,7 @@ impl<'a> Packing<'a> {
             let mut peak_hz = 0f64;
             for m in &p.item.mappings {
                 if let Some(target) = signals.resolve(m) {
-                    let (sig_avg, sig_peak) = target.signal.pdu_rate_hz(p.item.length_bytes);
+                    let (sig_avg, sig_peak) = result.signals.rate_hz(target.signal);
                     avg_hz = avg_hz.max(sig_avg);
                     peak_hz = peak_hz.max(sig_peak);
                 }

@@ -438,3 +438,20 @@ describe("Version Comparison view in ArctionShell", () => {
     expect(loadComparisonDiff).toHaveBeenCalledTimes(2);
   });
 });
+
+it("labels small loads and signed deltas independently of gigabit capacity", async () => {
+  const model = createFixtureBundle();
+  model.comparisons = sampleManifest;
+  const report = structuredClone(diffV1);
+  Object.assign(report.budgets.network[0], {
+    before_max_bandwidth_mbps: 1000, after_max_bandwidth_mbps: 1000,
+    before_avg_mbps: 1, after_avg_mbps: 3, delta_avg_mbps: 2,
+    before_peak_mbps: 10.000002, after_peak_mbps: 10, delta_peak_mbps: -0.000002,
+  });
+  render(<ArctionShell mode="readonly" model={model} loadComparisonDiff={async () => report} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Version Comparison" }));
+  const budget = await screen.findByTestId("comparison-budget-deltas");
+  expect(budget.textContent).toContain("Average: 1 Mbps → 3 Mbps (+2 Mbps)");
+  expect(budget.textContent).toContain("Peak: 0.01 Gbps → 0.01 Gbps (-2 bps)");
+  expect(budget.textContent).toContain("Limit (Gbps): 1 → 1");
+});

@@ -2,6 +2,9 @@ import {
   bandwidthRow,
   formatBandwidthLimit,
   formatPct,
+  formatCurrent,
+  formatCalculated,
+  formatTraffic,
   formatReprogrammingSummary,
   statusBadgeClass,
 } from "./format";
@@ -10,9 +13,10 @@ import {
   formatDdsQosSummary,
   formatHexId,
   formatMemberBandwidth,
+  formatSdEndpoint,
   formatServiceEndpointText,
 } from "./communication/serviceFormat";
-import { boundNetwork, formatVlanWithSubnet, vlanLabel } from "./vlan";
+import { boundNetwork, carrierVlanLabel, formatVlanWithSubnet, vlanLabel } from "./vlan";
 import { resolveEntityOwner, resolveServiceBindingDomain, resolveSocketDomain } from "./search";
 import {
   getProblemStatus,
@@ -179,22 +183,16 @@ function resolveInspectedEntity(
 
   const serviceBinding = bundle.model.service_bindings?.find((s) => s.id === entityId);
   if (serviceBinding) {
-    const net = serviceBinding.network
-      ? bundle.model.networks.find((n) => n.id === serviceBinding.network)
-      : undefined;
-    const vlan =
-      serviceBinding.vlan_id != null
-        ? net?.ethernet?.vlans.find((v) => v.id === serviceBinding.vlan_id)
-        : undefined;
+    const vlan = carrierVlanLabel(bundle, serviceBinding);
     const details: InspectedEntityInfo["details"] = [
       { label: "Protocol", value: serviceBinding.protocol === "someip" ? "SOME/IP" : "DDS" },
       { label: "Service Interface", value: serviceBinding.interface },
     ];
     if (serviceBinding.network) details.push({ label: "Network", value: serviceBinding.network });
-    if (serviceBinding.vlan_id != null) {
+    if (vlan) {
       details.push({
         label: "VLAN",
-        value: formatVlanWithSubnet(vlan, serviceBinding.vlan_id),
+        value: vlan,
       });
     }
     if (serviceBinding.priority != null) {
@@ -222,7 +220,7 @@ function resolveInspectedEntity(
       );
       if (s.sd) {
         const sdParts = [
-          s.sd.multicast_ip && s.sd.port ? `${s.sd.multicast_ip}:${s.sd.port}` : s.sd.multicast_ip,
+          formatSdEndpoint(s.sd),
           s.sd.ttl_s != null ? `TTL ${s.sd.ttl_s}s` : null,
           s.sd.cyclic_offer_ms != null ? `offer ${s.sd.cyclic_offer_ms} ms` : null,
         ].filter(Boolean);
@@ -290,18 +288,15 @@ function resolveInspectedEntity(
   }
   const socket = bundle.model.socket_connections?.find(s => s.id === entityId);
   if (socket) {
-    const net = socket.network ? bundle.model.networks.find(n => n.id === socket.network) : undefined;
-    const vlan = socket.vlan_id != null
-      ? net?.ethernet?.vlans.find(v => v.id === socket.vlan_id)
-      : undefined;
+    const vlan = carrierVlanLabel(bundle, socket);
     const details: InspectedEntityInfo["details"] = [
       { label: "Protocol", value: socket.protocol.toUpperCase() },
     ];
     if (socket.network) details.push({ label: "Network", value: socket.network });
-    if (socket.vlan_id != null) {
+    if (vlan) {
       details.push({
         label: "VLAN",
-        value: formatVlanWithSubnet(vlan, socket.vlan_id),
+        value: vlan,
       });
     }
     if (socket.priority != null) details.push({ label: "Priority (PCP)", value: String(socket.priority) });
@@ -340,7 +335,7 @@ function resolveInspectedEntity(
   if (bus) {
     const details = [{ label: "Network", value: bus.network }];
     if ("slots" in bus) {
-      bus.slots.forEach((s, i) => details.push({ label: `Slot ${i+1}`, value: `${s.frame} · ${s.delay_ms} ms` }));
+      bus.slots.forEach((s, i) => details.push({ label: `Slot ${i+1}`, value: `${s.frame} · ${formatCalculated(s.delay_ms)} ms` }));
     } else {
       details.push({label:"PDU", value: bus.pdu}, {label:"Length", value: `${bus.length_bytes} bytes`});
       if ("can_id" in bus) {
@@ -409,7 +404,7 @@ function resolveInspectedEntity(
       details.push({ label: "Routing Mode", value: route.kind.replace(/_/g, " ") });
       details.push({
         label: "Traffic Profile",
-        value: `avg ${route.avg_mbps} Mbps · peak ${route.peak_mbps} Mbps`,
+        value: `avg ${formatTraffic(route.avg_mbps)} · peak ${formatTraffic(route.peak_mbps)}`,
       });
       if (route.traversed_networks.length > 0) {
         details.push({ label: "Traversed Networks", value: route.traversed_networks.join(", ") });
@@ -483,7 +478,7 @@ function resolveInspectedEntity(
       if (draw) {
         const drawParts: string[] = [];
         if (draw.power_w != null) drawParts.push(`${draw.power_w.toFixed(2)} W`);
-        if (draw.current_a != null) drawParts.push(`${draw.current_a.toFixed(3)} A`);
+        if (draw.current_a != null) drawParts.push(formatCurrent(draw.current_a));
         if (drawParts.length > 0) {
           details.push({ label: `Power Draw (${activePowerMode})`, value: drawParts.join(" · ") });
         }
@@ -631,7 +626,7 @@ function resolveInspectedEntity(
         {
           label: "Bandwidth Budget",
           value: util
-            ? `${bandwidthRow(util.peak_mbps, util.max_bandwidth_mbps, true)} (${formatPct(util.peak_utilization_pct)})`
+            ? `${bandwidthRow(util.peak_mbps, util.max_bandwidth_mbps)} (${formatPct(util.peak_utilization_pct)})`
             : formatBandwidthLimit(net.max_bandwidth_mbps),
         },
         {
@@ -667,7 +662,7 @@ function resolveInspectedEntity(
         {
           label: "Bandwidth Budget",
           value: util
-            ? `${bandwidthRow(util.peak_mbps, util.max_bandwidth_mbps, true)} (${formatPct(util.peak_utilization_pct)})`
+            ? `${bandwidthRow(util.peak_mbps, util.max_bandwidth_mbps)} (${formatPct(util.peak_utilization_pct)})`
             : formatBandwidthLimit(link.max_bandwidth_mbps),
         },
       ],
@@ -694,7 +689,7 @@ function resolveInspectedEntity(
         {
           label: `Load (${activePowerMode})`,
           value: modeUtil
-            ? `${modeUtil.power_w.toFixed(2)} W${modeUtil.current_a != null ? ` · ${modeUtil.current_a.toFixed(3)} A` : ""} (${formatPct(modeUtil.utilization_pct)})`
+            ? `${modeUtil.power_w.toFixed(2)} W${modeUtil.current_a != null ? ` · ${formatCurrent(modeUtil.current_a)}` : ""} (${formatPct(modeUtil.utilization_pct)})`
             : "n/a",
         },
       ],
@@ -711,7 +706,7 @@ function resolveInspectedEntity(
       {
         label: `Load (${activePowerMode})`,
         value: modeUtil
-          ? `${modeUtil.power_w.toFixed(2)} W${modeUtil.current_a != null ? ` · ${modeUtil.current_a.toFixed(3)} A` : ""} (${formatPct(modeUtil.utilization_pct)})`
+          ? `${modeUtil.power_w.toFixed(2)} W${modeUtil.current_a != null ? ` · ${formatCurrent(modeUtil.current_a)}` : ""} (${formatPct(modeUtil.utilization_pct)})`
           : "n/a",
       },
     ];

@@ -593,7 +593,7 @@ it("shows v2 Communication Packing milestone under Modeling Completeness with In
     {
       interface_id: "if-objects",
       name: "Detected Objects",
-      reasons: ["missing ServiceBinding"],
+      reasons: ["unresolved route between allocated Nodes"],
     },
   ];
 
@@ -617,6 +617,7 @@ it("shows v2 Communication Packing milestone under Modeling Completeness with In
   // Lists unpacked cross-Node Interface, never intra-Node Interface
   const ifaceJump = guide.getByRole("button", { name: /unpacked.*Detected Objects/i });
   expect(ifaceJump).toBeTruthy();
+  expect(ifaceJump.title).toContain("unresolved route");
   expect(guide.queryByRole("button", { name: /Intra Local Signal/i })).toBeNull();
 
   // Click jump link to Interface -> switches to Logical Interfaces and selects it in Inspector

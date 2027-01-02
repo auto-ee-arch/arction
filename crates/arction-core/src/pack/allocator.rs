@@ -61,6 +61,12 @@ impl IdAllocator {
                 }
             }
         }
+        for row in crate::diagnostics::evaluate_diagnostics(project).derived_can_rows {
+            used_can_ids
+                .entry(row.network_id)
+                .or_default()
+                .insert(i64::from(row.can_id));
+        }
 
         let mut used_someip_ids: BTreeSet<(u16, u16)> = BTreeSet::new();
         for sb in &project.service_bindings {
@@ -89,22 +95,10 @@ impl IdAllocator {
                     .find_map(|id| routes.get(*id).and_then(|r| r.vlan_id))
             });
             let eff_net = subject.network.or_else(|| {
-                if let Some(vid) = eff_vlan {
-                    let matches: Vec<&str> = project
-                        .networks
-                        .iter()
-                        .filter(|n| {
-                            n.item.is_ethernet()
-                                && n.item
-                                    .ethernet
-                                    .as_ref()
-                                    .is_some_and(|e| e.vlans.iter().any(|v| v.id == vid))
-                        })
-                        .map(|n| n.item.id.as_str())
-                        .collect();
-                    if matches.len() == 1 {
-                        return Some(matches[0]);
-                    }
+                if let Some(net) =
+                    eff_vlan.and_then(|vid| project.unique_ethernet_network_for_vlan(vid))
+                {
+                    return Some(net);
                 }
                 subject.interface_ids.iter().find_map(|id| {
                     let nets: Vec<&str> = routes

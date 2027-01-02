@@ -3247,3 +3247,25 @@ service_bindings:
         "expected explicit SignalMapping bit offset consumer impact in markdown:\n{md}"
     );
 }
+
+#[test]
+fn markdown_labels_small_loads_and_signed_deltas_on_gigabit_networks() {
+    let base = TempDir::new().unwrap();
+    let head = TempDir::new().unwrap();
+    for (before, after, expected) in [
+        ("1", "3", "1 Mbps → 3 Mbps (+2 Mbps)"),
+        ("0.000003", "0.000001", "3 bps → 1 bps (-2 bps)"),
+        ("0", "10", "0 → 0.01 Gbps (+0.01 Gbps)"),
+    ] {
+        for (dir, avg) in [(&base, before), (&head, after)] {
+            write_base_project(dir.path());
+            let file = dir.path().join("physical/networks/net.yaml");
+            fs::write(&file, fs::read_to_string(&file).unwrap().replace("100.0", "1000.0")).unwrap();
+            let file = dir.path().join("logical/core.yaml");
+            fs::write(&file, fs::read_to_string(&file).unwrap().replace("avg_mbps: 20.0", &format!("avg_mbps: {avg}"))).unwrap();
+        }
+        let out = run_arction_cli(&["diff", "--base", base.path().to_str().unwrap(), "--head", head.path().to_str().unwrap(), "--format", "markdown"]);
+        let md = String::from_utf8(out.stdout).unwrap();
+        assert!(md.contains(expected) && md.contains("1 Gbps → 1 Gbps"), "{md}");
+    }
+}

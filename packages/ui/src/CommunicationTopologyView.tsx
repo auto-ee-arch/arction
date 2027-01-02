@@ -70,7 +70,7 @@ function buildCommunicationEdgeTooltip(
         : "";
     details.push({
       label: "Bandwidth",
-      value: `avg ${unit.number(data.avgMbps ?? 0, true)} ${unit.label} · peak ${bandwidthRow(data.peakMbps, data.maxBandwidthMbps, true)}${pctPart}`,
+      value: `avg ${unit.measurement(data.avgMbps ?? 0)} · peak ${bandwidthRow(data.peakMbps, data.maxBandwidthMbps)}${pctPart}`,
     });
   }
 

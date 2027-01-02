@@ -1750,3 +1750,52 @@ it("marks Core-rejected FRER replicas as Unresolved without styling their links 
   expect(legend.textContent).not.toContain("Shared ·");
   expect(screen.getByTestId("rf-node-node-a").textContent).not.toContain("Shared");
 });
+
+it("keeps an independent Ethernet hop on the resolved socket path", () => {
+  const bundle = multiSegmentCommVehicle();
+  const link = bundle.model.links.find(l => l.id === "link-zcu-eth")!;
+  delete link.network;
+  delete link.from_port;
+  delete link.to_port;
+  link.ethernet = { allowed_vlans: [10] };
+  const path = communicationPathHighlight(bundle, "sock-front-telemetry");
+  expect([...path!.links].sort()).toEqual(["link-ccu-eth", "link-zcu-eth"]);
+});
+
+it("never guesses a socket path for unresolved or ambiguous routes", () => {
+  const bundle = multiSegmentCommVehicle();
+  const route = bundle.budgets.network.routes["if-front-radar-tracks"];
+  route.kind = "unrouted";
+  route.traversed_links = [];
+  route.traversed_networks = [];
+  const path = () => communicationPathHighlight(bundle, "sock-front-telemetry")!;
+  expect(path().links.size).toBe(0);
+  delete bundle.budgets.network.routes["if-front-radar-tracks"];
+  const link = bundle.model.links.find(l => l.id === "link-zcu-eth")!;
+  bundle.model.links.push({ ...link, id: "parallel" });
+  expect(path().links.size).toBe(0);
+});
+
+it("recognizes eth shorthand on a resolved hop without a network", () => {
+  const bundle = multiSegmentCommVehicle();
+  const link = bundle.model.links.find(l => l.id === "link-zcu-eth")!;
+  delete link.network;
+  delete link.to_port;
+  bundle.model.nodes.find(n => n.id === link.from_node)!.ports = [
+    { id: "eth0", technology: "eth" },
+  ];
+  expect(communicationPathHighlight(bundle, "sock-front-telemetry")!.links.has(link.id)).toBe(true);
+});
+
+it("dims redundant links to a separate socket consumer", () => {
+  const bundle = multiSegmentCommVehicle();
+  const route = bundle.budgets.network.routes["if-front-radar-tracks"];
+  const trunk = bundle.model.links.find(l => l.id === "link-zcu-eth")!;
+  for (const id of ["branch", "backup"]) {
+    bundle.model.links.push({ ...trunk, id, from_node: "node-zcu-front", to_node: "node-ivi-display" });
+    route.traversed_links.push(id);
+  }
+  const path = communicationPathHighlight(bundle, "sock-front-telemetry")!;
+  expect([...path.links].sort()).toEqual(["link-ccu-eth", "link-zcu-eth"]);
+  expect(path.nodes.has("node-ivi-display")).toBe(false);
+});

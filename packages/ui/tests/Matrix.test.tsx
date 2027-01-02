@@ -125,7 +125,7 @@ it("filters LIN frames and ordered slots together and selects their ScheduleTabl
       id: "cycle",
       name: "Rear loop",
       network: "rear",
-      slots: [{ frame: "rx-rear", delay_ms: 20 }],
+      slots: [{ frame: "rx-rear", delay_ms: 20.126 }],
     },
   ];
   render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
@@ -136,7 +136,9 @@ it("filters LIN frames and ordered slots together and selects their ScheduleTabl
   fireEvent.change(filter, { target: { value: "rear" } });
   expect(screen.queryByRole("row", { name: /Request front/ })).toBeNull();
   expect(screen.getByRole("row", { name: /Request rear/ }).textContent).toContain("node-ccu");
-  fireEvent.click(screen.getByRole("row", { name: /Rear loop.*20 ms/ }));
+  const loop = screen.getByRole("row", { name: /Rear loop/ });
+  expect(within(loop).getAllByRole("cell")[2].textContent).toBe("20.13 ms");
+  fireEvent.click(loop);
   expect(screen.getByTestId("entity-inspector").textContent).toContain("ScheduleTable");
   expect(screen.queryByRole("button", { name: /add |delete|save /i })).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: "CAN/CAN-FD" }));
@@ -372,16 +374,17 @@ it("clears a stale Matrix Network filter when selecting a SocketConnection that 
       name: "Cam PDU",
       length_kind: "fixed",
       length_bytes: 100,
-      mappings: [{ interface: "if-radar-objects", start_bit: 0, byte_order: "little_endian" }],
+      mappings: [{ interface: "if-objects", start_bit: 0, byte_order: "little_endian" }],
       source_file: "communication/sockets.yaml",
       source_span: { start_line: 1, end_line: 2 },
     },
   ];
-  bundle.budgets.network.routes["if-radar-objects"] = {
-    interface_id: "if-radar-objects",
+  bundle.budgets.network.routes["if-objects"] = {
+    interface_id: "if-objects",
     avg_mbps: 1,
     peak_mbps: 1,
     kind: "inferred",
+    vlan_id: 10,
     traversed_networks: ["net-eth-1"],
     traversed_links: [],
   };
@@ -390,7 +393,6 @@ it("clears a stale Matrix Network filter when selecting a SocketConnection that 
       id: "sock-no-net",
       name: "Omitted Network UDP",
       protocol: "udp",
-      vlan_id: 10,
       pdus: ["pdu-cam"],
       provider: { node: "node-zcu-front", ip: "10.10.0.20", l4_port: "dynamic" },
       consumers: [{ node: "node-ccu", ip: "10.10.0.10", l4_port: 5000 }],
@@ -412,7 +414,7 @@ it("clears a stale Matrix Network filter when selecting a SocketConnection that 
   render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
   fireEvent.click(screen.getByRole("tab", { name: "Socket (UDP/TCP)" }));
   const table = screen.getByRole("table", { name: "SocketConnections" });
-  expect(within(table).getByRole("row", { name: /Omitted Network UDP/ })).toBeTruthy();
+  expect(within(table).getByRole("row", { name: /Omitted Network UDP/ }).textContent).toContain("VLAN 10");
 
   fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "net-eth-2" } });
   expect(within(table).queryByRole("row", { name: /Omitted Network UDP/ })).toBeNull();
@@ -753,8 +755,10 @@ it("renders the Diagnostics tab with DoIP, CAN-TP derived rows, UDS summary, res
   expect(within(canTable).getByRole("row", { name: /0x7DF/ }).textContent).toContain("Functional Request");
   expect(within(canTable).getByRole("row", { name: /0x718/ }).textContent).toContain("Response");
 
+  expect(nodesTable.textContent).toContain("Initiator (2 targets)");
   // Network filter narrows down to CAN-FD bus
   fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "net-canfd-front" } });
+  expect(nodesTable.textContent).toContain("Initiator (1 target)");
   expect(within(nodesTable).queryByRole("row", { name: /Central Compute Unit/ })).toBeNull();
   expect(within(nodesTable).getByRole("row", { name: /Front Radar ECU/ })).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "" } });
@@ -1017,4 +1021,147 @@ it("clears incompatible Network filter on diagnostic selection, surfaces route o
     (r) => r.textContent?.includes("0x79") && r.textContent?.includes("net-canfd-front"),
   )!;
   expect(lowFront79.textContent).toContain("diagnostic_can_id_collision");
+});
+
+it("uses Core-derived usable bit width for E2E-protected opaque Signals and scopes SocketConnections to actual carrier networks (S6/F5, F8)", () => {
+  const bundle = vehicle();
+  bundle.model.networks.push(
+    {
+      ...source,
+      id: "net-eth-a",
+      name: "Eth Segment A",
+      technology: "ethernet",
+      topology: "switched",
+      max_bandwidth_mbps: 1000,
+      domain: "domain-platform",
+    },
+    {
+      ...source,
+      id: "net-eth-b",
+      name: "Eth Segment B",
+      technology: "ethernet",
+      topology: "switched",
+      max_bandwidth_mbps: 1000,
+      domain: "domain-platform",
+    },
+  );
+  bundle.model.interfaces.push({
+    ...source,
+    id: "if-headlamp-opaque",
+    name: "Headlamp Opaque",
+    kind: "signal",
+    domain: "domain-adas",
+    producer: "fn-perception",
+    consumers: ["fn-sensor-fusion"],
+    bandwidth_mbps: 0.01,
+    resolved_owner: "team-adas",
+  });
+  bundle.model.pdus = [
+    ...(bundle.model.pdus ?? []),
+    {
+      ...source,
+      id: "pdu-headlamp-e2e",
+      name: "Headlamp Protected PDU",
+      length_kind: "fixed",
+      length_bytes: 8,
+      e2e: { reserved_bits: 8 },
+      mappings: [{ interface: "if-headlamp-opaque", start_bit: 0, byte_order: "little_endian" }],
+    },
+  ];
+  bundle.pdu_mapping_bits = {
+    ...(bundle.pdu_mapping_bits ?? {}),
+    "pdu-headlamp-e2e": [56],
+  };
+  bundle.model.frames = [
+    ...(bundle.model.frames ?? []),
+    {
+      ...source,
+      id: "frame-headlamp-e2e",
+      name: "Headlamp Protected Frame",
+      network: "net-canfd-front",
+      pdu: "pdu-headlamp-e2e",
+      length_bytes: 8,
+      can_id: 0x255,
+      id_format: "standard",
+      fd: true,
+      brs: true,
+      send_type: "cyclic",
+      cycle_ms: 50,
+      transmitter: "node-front-radar",
+      resolved_owner: "team-adas",
+    },
+  ];
+  bundle.budgets.network.routes["if-headlamp-opaque"] = {
+    interface_id: "if-headlamp-opaque",
+    avg_mbps: 0.01,
+    peak_mbps: 0.01,
+    kind: "inferred",
+    traversed_networks: ["net-canfd-front", "net-eth-a", "net-eth-b"],
+    traversed_links: [],
+  };
+  bundle.model.socket_connections = [
+    ...(bundle.model.socket_connections ?? []),
+    {
+      ...source,
+      id: "sock-carrier-a",
+      name: "Carrier A Socket",
+      protocol: "udp",
+      pdus: ["pdu-headlamp-e2e"],
+      provider: { node: "node-zcu-front", ip: "10.1.0.1", l4_port: "dynamic" },
+      consumers: [{ node: "node-ccu", ip: "10.1.0.2", l4_port: 5001 }],
+      resolved_owner: "team-platform",
+    },
+  ];
+  bundle.socket_carrier_networks = {
+    ...(bundle.socket_carrier_networks ?? {}),
+    "sock-carrier-a": ["net-eth-a"],
+  };
+
+  render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
+
+  // S6/F5: CAN tab must display 56 bits (not 64 bits) for E2E-protected opaque Signal
+  const canTable = screen.getByRole("table", { name: "Frames" });
+  const headlampRow = within(canTable).getByRole("row", { name: /Headlamp Protected Frame/ });
+  expect(headlampRow.textContent).toContain("0 / 56 bits");
+  expect(headlampRow.textContent).not.toContain("0 / 64 bits");
+
+  // F8: Socket tab filtered to net-eth-b must NOT include sock-carrier-a, while net-eth-a MUST include it
+  fireEvent.click(screen.getByRole("tab", { name: "Socket (UDP/TCP)" }));
+  const sockTable = screen.getByRole("table", { name: "SocketConnections" });
+  fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "net-eth-b" } });
+  expect(within(sockTable).queryByRole("row", { name: /Carrier A Socket/ })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "net-eth-a" } });
+  expect(within(sockTable).getByRole("row", { name: /Carrier A Socket/ })).toBeTruthy();
+});
+
+it("shows a standalone SD port in both the matrix and inspector", () => {
+  const bundle = vehicle();
+  bundle.model.service_bindings = [{
+    ...source, id: "sb-port", name: "Port only", protocol: "someip", interface: "display",
+    provider: { node: "node-ccu", ip: "10.20.0.10", l4_port: 30510, l4_protocol: "udp" },
+    consumers: [],
+    someip: {
+      service_id: 1, instance_id: 1, major_version: 1, minor_version: 0,
+      transport: "udp", sd: { port: 30490 },
+    },
+  }];
+  render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
+  fireEvent.click(screen.getByRole("tab", { name: "SOME/IP" }));
+  const table = screen.getByRole("table", { name: "SOME/IP ServiceBindings" });
+  expect(table.textContent).toContain("30490");
+  fireEvent.click(within(screen.getByTestId("search-results")).getByText("sb-port"));
+  expect(screen.getByTestId("entity-inspector").textContent).toContain("30490");
+});
+
+it("excludes physical attachment alone from the diagnostic network filter", () => {
+  const bundle = vehicle();
+  bundle.model.nodes.find(n => n.id === "node-ccu")!.diagnostics = {
+    role: "gateway", doip: { logical_address: 0x100 },
+  };
+  render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
+  fireEvent.click(screen.getByRole("tab", { name: "Diagnostics" }));
+  const table = screen.getByRole("table", { name: "Diagnostic Nodes" });
+  expect(table.textContent).toContain("Central Compute Unit");
+  fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "net-eth-backbone" } });
+  expect(table.textContent).not.toContain("Central Compute Unit");
 });

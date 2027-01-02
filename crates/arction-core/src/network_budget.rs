@@ -1,8 +1,10 @@
 mod frames;
 mod packing;
 mod sockets;
-pub(crate) use packing::PackingCompletenessIndex;
-pub(crate) use sockets::{segment_vertices, SegVertex, SocketTopologyContext};
+pub(crate) use packing::{PackingCompletenessIndex, SignalPackingIndex};
+pub(crate) use sockets::{
+    segment_links_between, segment_vertices, socket_covered_eth_links, SegVertex, SocketTopologyContext,
+};
 use crate::budget_common::{
     resolve_utilization_breach, resolve_zero_capacity_breach, severity_to_status, BudgetThresholds,
 };
@@ -36,9 +38,11 @@ struct BandwidthLoad {
 
 impl BandwidthLoad {
     fn add(&mut self, iface_id: &str, demand: BandwidthDemand) {
-        self.avg_mbps += demand.avg_mbps;
-        self.peak_mbps += demand.peak_mbps;
-        self.interfaces.insert(iface_id.to_string());
+        // A variable stream already covers its full rate, including any unmapped elements.
+        if self.interfaces.insert(iface_id.to_string()) {
+            self.avg_mbps += demand.avg_mbps;
+            self.peak_mbps += demand.peak_mbps;
+        }
     }
 
     pub(super) fn add_frame(&mut self, frame_id: &str, demand: BandwidthDemand) {
@@ -139,7 +143,8 @@ impl<'a> BudgetTopology<'a> {
         (network, vlan_id): (Option<&str>, Option<u16>),
     ) -> bool {
         let on_network = |id: &str| {
-            eth_links.contains(id) && network.is_none_or(|net| link_network(id) == Some(net))
+            eth_links.contains(id)
+                && network.is_none_or(|net| link_network(id).is_none_or(|eff| eff == net))
         };
         if let Some(vid) = vlan_id {
             return !matches!(
@@ -503,11 +508,12 @@ fn check_ethernet(
 }
 
 #[derive(Default)]
-struct WireVlans {
+pub(crate) struct WireVlans {
     // None leaves the wire unconstrained. An empty set blocks every VID.
     allowed: Option<BTreeSet<u16>>,
     mismatches: BTreeMap<u16, String>,
     empty_catalog: bool,
+    untagged_vlan: Option<u16>,
 }
 
 impl WireVlans {
@@ -737,6 +743,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         let from = from.and_then(endpoint);
         let to = to.and_then(endpoint);
         for (_, port) in [from, to].into_iter().flatten() {
+            wire.untagged_vlan = wire.untagged_vlan.or(port.pvid);
             if port.pvid.is_some() || !port.tagged_vlans.is_empty() {
                 wire.restrict(
                     port.pvid
@@ -779,7 +786,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
     }
 
     let packing = frames::Packing::new(project);
-    let socket_packing = sockets::SocketPacking::new(project, &interface_demands, &mut problems);
+    let socket_packing = sockets::SocketPacking::new(project, &mut problems);
     let mut service_bindings_by_iface: BTreeMap<&str, &str> = BTreeMap::new();
     if project.manifest.supports_v2_packing() {
         for sb in &project.service_bindings {
@@ -1089,14 +1096,30 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             links: &links,
             bindings: &bindings,
             eth_links: &eth_links,
+            wires: Some(&wires),
         };
         let socket_plan = socket_packing.plan_interface(
-            &iface.item.id,
+            &iface.item,
+            producer_node,
             vlan_id,
             &traversed_links,
             &traversed_networks,
             &socket_topo,
         );
+        for &id in &socket_plan.reversed {
+            let socket = project.socket_connections.iter().find(|s| s.item.id == id);
+            problems.push(Problem {
+                code: "invalid_udp_direction".into(),
+                severity: Severity::Error,
+                entity_id: Some(id.to_owned()),
+                file: socket.map(|s| s.file.clone()),
+                line: socket.and_then(|s| s.span.map(|sp| sp.start_line)),
+                message: format!(
+                    "UDP SocketConnection '{id}' sends against Signal '{}' flow",
+                    iface.item.id
+                ),
+            });
+        }
         let bound_service_id = (iface.item.kind == InterfaceKind::Service)
             .then(|| service_bindings_by_iface.get(iface.item.id.as_str()).copied())
             .flatten();
@@ -1163,10 +1186,16 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         links: &links,
         bindings: &bindings,
         eth_links: &eth_links,
+        wires: Some(&wires),
     };
     let unpacked_interfaces = project.manifest.supports_v2_packing().then(|| {
-        let unpacked =
-            packing::compute_unpacked_interfaces(project, &routes, &fn_to_node, &socket_topo);
+        let unpacked = packing::compute_unpacked_interfaces(
+            project,
+            &routes,
+            &fn_to_node,
+            &socket_topo,
+            &mut problems,
+        );
         if let Some(severity) =
             crate::validator::rule_severity(project, "unpacked_interface", Severity::Error)
         {
@@ -1218,6 +1247,9 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                     |link_id| links.get(link_id).and_then(|l| bindings.effective(l)),
                     (net, vid),
                 )
+            },
+            |link_id, vid| {
+                eth_links.contains(link_id) && wires.get(link_id).is_some_and(|w| w.permits(vid))
             },
             &mut problems,
         );
@@ -1319,7 +1351,7 @@ fn build_and_check_utilization(
         if let Some(cap) = spec.max_bandwidth_mbps {
             let unit = crate::bandwidth::BandwidthUnit::for_capacity(Some(cap));
             let avg = unit.measurement(avg_mbps);
-            let peak = unit.number(peak_mbps);
+            let peak = unit.load(peak_mbps);
             let limit = unit.measurement(cap);
             if cap == 0.0 && (avg_mbps > 0.0 || peak_mbps > 0.0) {
                 if let Some((code, sev)) =

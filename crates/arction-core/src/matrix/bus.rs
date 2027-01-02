@@ -66,6 +66,27 @@ impl super::MappedSignalFields {
             ))),
         }
     }
+    fn dbc_bounds(&self, len: u64, signed: bool) -> Result<(f64, f64), MatrixExportError> {
+        let (min, max) = match (self.min, self.max) {
+            (None, None) => return Ok((0., 0.)),
+            (Some(min), Some(max)) => (min, max),
+            (min, max) => {
+                let limit = 2f64.powf(len as f64 - if signed { 1. } else { 0. });
+                let physical = |raw: f64| raw * self.factor.unwrap_or(1.) + self.offset.unwrap_or(0.);
+                let a = physical(if signed { -limit } else { 0. });
+                let b = physical(limit - 1.);
+                (min.unwrap_or(a.min(b)), max.unwrap_or(a.max(b)))
+            }
+        };
+        if !min.is_finite() || !max.is_finite() || min > max {
+            return Err(MatrixExportError::InvalidBus(format!(
+                "{}: invalid DBC range [{min}|{max}]",
+                self.element_or_interface_id
+            )));
+        }
+        Ok((min, max))
+    }
+
     fn big_endian(&self) -> Result<bool, MatrixExportError> {
         match self.byte_order.as_str() {
             "big_endian" => Ok(true),
@@ -174,12 +195,13 @@ pub(super) fn dbc(
             writeln!(attrs, "BA_ \"VFrameFormat\" BO_ {id} {format};").unwrap();
             writeln!(attrs, "BA_ \"CANFD_BRS\" BO_ {id} {};", u8::from(r.brs)).unwrap();
         }
+        let mut frame_signals = BTreeSet::new();
         for row in frame {
             let s = &row.signal;
             let (Some(start), Some(len)) = (s.start_bit, s.length_bits) else {
                 continue;
             };
-            let signal = names.get(&s.element_or_interface_id);
+            let signal = allocate(&mut frame_signals, &names.get(&s.element_or_interface_id));
             let receivers = if row.bus_receivers.is_empty() {
                 "Vector__XXX".to_owned()
             } else {
@@ -189,6 +211,11 @@ pub(super) fn dbc(
                     .collect::<Vec<_>>()
                     .join(",")
             };
+            let end = start.checked_add(len)
+                .filter(|end| len > 0 && *end <= r.length_bytes.saturating_mul(8))
+                .ok_or_else(|| MatrixExportError::InvalidBus(format!(
+                    "{}: bits {start} + {len} do not fit the DBC frame", s.element_or_interface_id
+                )))?;
             // Arction counts bits linearly. DBC uses sawtooth MSB numbering for Motorola.
             let (start, order) = if s.big_endian()? {
                 let error = || {
@@ -197,10 +224,6 @@ pub(super) fn dbc(
                         s.element_or_interface_id
                     ))
                 };
-                let end = start
-                    .checked_add(len)
-                    .filter(|end| len > 0 && *end <= r.length_bytes.saturating_mul(8))
-                    .ok_or_else(error)?;
                 let msb = (start | 7).min(end - 1);
                 // Sawtooth indices advance linearly after reflecting each byte.
                 for offset in 0..len {
@@ -218,13 +241,14 @@ pub(super) fn dbc(
             } else {
                 '+'
             };
+            let (min, max) = s.dbc_bounds(len, sign == '-')?;
             writeln!(
                 output,
                 " SG_ {signal} : {start}|{len}@{order}{sign} ({},{}) [{}|{}] \"{}\" {receivers}",
                 s.factor.unwrap_or(1.),
                 s.offset.unwrap_or(0.),
-                s.min.unwrap_or(0.),
-                s.max.unwrap_or(0.),
+                min,
+                max,
                 escaped(&s.unit)
             )
             .unwrap();
@@ -397,24 +421,85 @@ pub(super) fn ldf(
             if s.values.is_empty() {
                 let scale = s.factor.unwrap_or(1.);
                 let offset = s.offset.unwrap_or(0.);
-                let raw_max = (1_u64 << len) - 1;
-                let raw = |v: f64| (((v - offset) / scale).round() as u64).min(raw_max);
-                let low = s.min.map(raw).unwrap_or(0);
-                let high = s.max.map(raw).unwrap_or(raw_max);
-                writeln!(
-                    encodings,
-                    "        physical_value, {}, {}, {scale}, {offset}, \"{}\";",
-                    low.min(high),
-                    low.max(high),
-                    escaped(&s.unit)
-                )
-                .unwrap();
-            } else {
-                for (value, label) in &s.values {
-                    let value = enum_key(s, value, len, false)?;
+                if !scale.is_finite() || scale == 0.0 || !offset.is_finite() {
+                    return Err(MatrixExportError::InvalidBus(format!(
+                        "{}: invalid LIN scaling (factor={scale}, offset={offset})",
+                        s.element_or_interface_id
+                    )));
+                }
+                let unit = escaped(&s.unit);
+                let signed = kind == SignalType::Signed;
+                let modulus = 1_i64 << len;
+                let minimum = if signed { -modulus / 2 } else { 0 };
+                let maximum = minimum + modulus - 1;
+                let (lower, upper) = if scale > 0. { (s.min, s.max) } else { (s.max, s.min) };
+                let bound = |v: f64, lower: bool| {
+                    let raw = (v - offset) / scale;
+                    // Correct division noise at an integral decimal boundary before
+                    // rounding inward, including values such as 0.7 / 0.1.
+                    let nearest = raw.round();
+                    let value = if (raw - nearest).abs() <= 4. * f64::EPSILON * raw.abs() {
+                        nearest
+                    } else if lower {
+                        raw.ceil()
+                    } else {
+                        raw.floor()
+                    };
+                    if !value.is_finite() || value < minimum as f64 || value > maximum as f64 {
+                        return Err(MatrixExportError::InvalidBus(format!(
+                            "{}: physical bound {v} outside {len}-bit raw range",
+                            s.element_or_interface_id
+                        )));
+                    }
+                    Ok(value as i64)
+                };
+                let raw_lo = lower.map(|v| bound(v, true)).transpose()?.unwrap_or(minimum);
+                let raw_hi = upper.map(|v| bound(v, false)).transpose()?.unwrap_or(maximum);
+                if raw_lo > raw_hi {
+                    return Err(MatrixExportError::InvalidBus(format!(
+                        "{}: no raw value in physical range", s.element_or_interface_id
+                    )));
+                }
+                if signed {
+                    if raw_hi >= 0 {
+                        let lo = raw_lo.max(0) as u64;
+                        let hi = raw_hi as u64;
+                        writeln!(
+                            encodings,
+                            "        physical_value, {lo}, {hi}, {scale}, {offset}, \"{unit}\";"
+                        )
+                        .unwrap();
+                    }
+                    if raw_lo < 0 {
+                        let lo = (raw_lo + modulus) as u64;
+                        let hi = (raw_hi.min(-1) + modulus) as u64;
+                        let neg_offset = offset - (modulus as f64) * scale;
+                        writeln!(
+                            encodings,
+                            "        physical_value, {lo}, {hi}, {scale}, {neg_offset}, \"{unit}\";"
+                        )
+                        .unwrap();
+                    }
+                } else {
                     writeln!(
                         encodings,
-                        "        logical_value, {value}, \"{}\";",
+                        "        physical_value, {raw_lo}, {raw_hi}, {scale}, {offset}, \"{unit}\";"
+                    )
+                    .unwrap();
+                }
+            } else {
+                let signed = kind == SignalType::Signed;
+                let modulus = 1_i128 << len;
+                for (value, label) in &s.values {
+                    let value = enum_key(s, value, len, signed)?;
+                    let wire = if value < 0 {
+                        (value + modulus) as u64
+                    } else {
+                        value as u64
+                    };
+                    writeln!(
+                        encodings,
+                        "        logical_value, {wire}, \"{}\";",
                         escaped(label)
                     )
                     .unwrap();

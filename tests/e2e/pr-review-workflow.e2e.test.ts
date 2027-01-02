@@ -1144,6 +1144,45 @@ exec "${bin}" "$@"
     }
   });
 
+  it("keeps team mentions on creation and update despite oversized validation problems", async () => {
+    const step = getReviewStep(loadPrReviewWorkflow(), "publish-comment");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-review-mentions-"));
+    try {
+      const check = path.join(dir, "check.json");
+      const summary = path.join(dir, "summary.md");
+      const diff = path.join(dir, "diff.json");
+      fs.writeFileSync(check, JSON.stringify({
+        summary: { errors: 1, warnings: 0 }, status: "error",
+        problems: [{ severity: "error", code: "invalid", message: "x".repeat(70000) + "final problem" }],
+      }));
+      const api = createFakeGithubApi();
+      for (const team of ["platform", "power"]) {
+        fs.writeFileSync(diff, JSON.stringify({
+          direct_changes: [{ github_team: "@auto-ee-arch/adas" }],
+          impacted_teams: [{ github_team: "auto-ee-arch/adas" }, { github_team: "@auto-ee-arch/" + team }],
+        }));
+        await runGithubScriptStep(String(step.with?.script), {
+          ARCTION_CHECK_JSON_PATH: check, ARCTION_DIFF_JSON_PATH: diff,
+          ARCTION_AUTO_REQUEST_REVIEWERS: "false", GITHUB_STEP_SUMMARY: summary,
+          GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "auto-ee-arch/zonal-vehicle", GITHUB_RUN_ID: "32",
+        }, api.github, api.core, {
+          repo: { owner: "auto-ee-arch", repo: "zonal-vehicle" },
+          payload: { pull_request: { number: 42 } },
+        });
+        expect(api.comments).toHaveLength(1);
+        const body = api.comments[0].body;
+        expect(body.length).toBeLessThan(65536);
+        expect(body.split("@auto-ee-arch/adas")).toHaveLength(2);
+        expect(body).toContain("@auto-ee-arch/" + team);
+        expect(body).toContain("/actions/runs/32");
+        expect(api.reviewerRequests).toEqual([]);
+        expect(fs.readFileSync(summary, "utf8")).toContain("final problem");
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("publishes an artifact for a long impact report beyond the summary byte limit", async () => {
     const workflow = loadPrReviewWorkflow();
     const step = getReviewStep(workflow, "publish-comment");

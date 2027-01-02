@@ -2436,6 +2436,11 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     expect(someipAlerts).toContain("already used by 'sb-existing-someip'");
     expect(someipAlerts).toContain("major_version (2) does not match provider major_version (1)");
 
+    for (const value of ["", "0xGG", "9007199254740992", "65536", "4097", "0x1001"]) {
+      fireEvent.change(dialog.getByLabelText("Service ID"), { target: { value } });
+      expect(!!dialog.queryByText(/already used by 'sb-existing-someip'/)).toBe(["4097", "0x1001"].includes(value));
+    }
+
     // 2. Switch to DDS protocol, verify live RxO QoS mismatch hint, fix it, and create DDS ServiceBinding
     fireEvent.change(dialog.getByLabelText(/^Middleware Protocol/i), { target: { value: "dds" } });
     fireEvent.change(dialog.getByLabelText(/^Name/i), { target: { value: "Body State DDS" } });
@@ -2703,6 +2708,16 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     fireEvent.change(dialog.getByLabelText("Group 1 Events"), { target: { value: "0x8002" } });
     fireEvent.change(dialog.getByLabelText("Group 1 Multicast IP"), { target: { value: "239.10.0.1" } });
 
+    for (const [value, message] of [
+      ["", "is required"], ["0xGG", "non-negative integer"],
+      ["9007199254740992", "0..65535"], ["65536", "0..65535"],
+    ]) {
+      fireEvent.change(dialog.getByLabelText("Service ID"), { target: { value } });
+      fireEvent.click(dialog.getByRole("button", { name: /^create$/i }));
+      expect(dialog.getByRole("alert").textContent).toContain(message);
+      expect(createEntity).not.toHaveBeenCalled();
+    }
+    fireEvent.change(dialog.getByLabelText("Service ID"), { target: { value: "4097" } });
     fireEvent.click(dialog.getByRole("button", { name: /^create$/i }));
 
     await waitFor(() => {

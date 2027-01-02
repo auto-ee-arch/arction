@@ -150,6 +150,9 @@ export function collectDeleteImpact(
     }
 
     case "Network": {
+      addGroup(groups, "Nodes", "Node", m.nodes
+        .filter(node => node.ports?.some(port => port.ethernet?.vlan_network === entityId))
+        .map(node => node.id));
       addGroup(
         groups,
         "Links",

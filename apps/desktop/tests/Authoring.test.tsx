@@ -2839,3 +2839,23 @@ it("isolates YAML undo history between files and disk revisions", async () => {
   act(() => { undo(doc()); });
   expect(doc().state.doc.toString()).toMatch(/yaml2$/);
 });
+
+it("preserves CRLF through YAML edit, undo, collapse and save", async () => {
+  const content = "# Header\r\nfunctions: []\r\n";
+  const props = {
+    model: createAuthoringFixtureBundle(), selectedEntityId: "fn-perception", modelRevision: 1,
+    onToggleExpanded: vi.fn(), onReadFile: async () => content, onSaveFile: vi.fn(async (_file: string, _content: string) => {}),
+  };
+  const { container, rerender } = render(<YamlSourcePane {...props} expanded />);
+  const editor = () => EditorView.findFromDOM(container.querySelector(".cm-content")!)!;
+  await waitFor(() => expect(editor().state.doc.toString()).toContain("Header"));
+  const edit = () => act(() => editor().dispatch({ changes: { from: 0, insert: "# Draft\n" } }));
+  edit();
+  act(() => { undo(editor()); });
+  expect(screen.queryByTestId("yaml-dirty-indicator")).toBeNull();
+  edit();
+  rerender(<YamlSourcePane {...props} expanded={false} />);
+  rerender(<YamlSourcePane {...props} expanded />);
+  fireEvent.click(screen.getByRole("button", { name: "Save YAML" }));
+  await waitFor(() => expect(props.onSaveFile.mock.calls[0]?.[1]).toBe("# Draft\r\n" + content));
+});

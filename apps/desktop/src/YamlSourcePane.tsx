@@ -205,6 +205,10 @@ export function YamlSourcePane({
   const editorHostRef = useRef<HTMLDivElement | null>(null);
   const editorViewRef = useRef<EditorView | null>(null);
   const savedContentRef = useRef<string>("");
+  const sourceText = useCallback((state: EditorState) => {
+    const separator = savedContentRef.current.includes("\r\n") ? "\r\n" : "\n";
+    return state.doc.sliceString(0, state.doc.length, separator);
+  }, []);
   const loadedFileRef = useRef<string | null>(null);
   const isDirtyRef = useRef<boolean>(false);
   const activeFileRef = useRef<string>(activeFile);
@@ -270,14 +274,14 @@ export function YamlSourcePane({
         ) {
           return;
         }
-        const nextText = update.state.doc.toString();
+        const nextText = sourceText(update.state);
         const dirty = nextText !== savedContentRef.current;
         isDirtyRef.current = dirty;
         setIsDirty(dirty);
         setStatusMessage(null);
       }),
     ],
-  }), []);
+  }), [sourceText]);
 
   const loadFileIntoEditor = useCallback(
     async (relPath: string) => {
@@ -317,14 +321,14 @@ export function YamlSourcePane({
     const view = editorViewRef.current;
     if (!view || saving || !isDirtyRef.current || loadedFileRef.current !== activeFileRef.current) return;
     const fileToSave = activeFileRef.current;
-    const content = view.state.doc.toString();
+    const content = sourceText(view.state);
     setSaving(true);
     setErrorMessage(null);
     setStatusMessage(null);
     try {
       await onSaveFile(fileToSave, content);
       savedContentRef.current = content;
-      isDirtyRef.current = (editorViewRef.current?.state.doc.toString() ?? draftRef.current ?? content) !== content;
+      isDirtyRef.current = (editorViewRef.current ? sourceText(editorViewRef.current.state) : draftRef.current ?? content) !== content;
       setIsDirty(isDirtyRef.current);
       setDiskChangedNotice(false);
       setSwitchWarning(null);
@@ -334,7 +338,7 @@ export function YamlSourcePane({
     } finally {
       setSaving(false);
     }
-  }, [onSaveFile, saving]);
+  }, [onSaveFile, saving, sourceText]);
 
   const handleSaveRef = useRef(handleSave);
   useEffect(() => {
@@ -354,11 +358,11 @@ export function YamlSourcePane({
 
     editorViewRef.current = view;
     return () => {
-      draftRef.current = isDirtyRef.current ? view.state.doc.toString() : null;
+      draftRef.current = isDirtyRef.current ? sourceText(view.state) : null;
       view.destroy();
       editorViewRef.current = null;
     };
-  }, [expanded, createEditorState]);
+  }, [expanded, createEditorState, sourceText]);
 
   // A jump is an intent, never a cached copy of the pre-save source span.
   const selectedFile = selectedTarget?.file;

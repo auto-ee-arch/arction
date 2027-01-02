@@ -2,7 +2,7 @@ use super::packing::SignalPackingIndex;
 use super::{BandwidthDemand, BandwidthLoad};
 use crate::model::{LengthKind, Link, LoadedProject, PortNetworks, SocketConnection, SocketProtocol};
 use crate::problems::{Problem, Severity};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 const ETH_MTU_BYTES: u64 = 1500;
 const IPV4_HEADER_BYTES: u64 = 20;
@@ -551,58 +551,41 @@ fn segment_links_between<'a>(
         return None;
     }
 
-    // Prune dead-end branches (degree-1 vertices other than start/target) so unrelated consumer
-    // branches in `allowed_links` are excluded while preserving all parallel/redundant paths.
-    let mut degree: BTreeMap<SegVertex<'a>, usize> =
-        adj.iter().map(|(&v, edges)| (v, edges.len())).collect();
-    let mut removed_vertices: BTreeSet<SegVertex<'a>> = BTreeSet::new();
-    let mut removed_links: BTreeSet<&'a str> = BTreeSet::new();
-    let mut leaves: VecDeque<SegVertex<'a>> = degree
-        .iter()
-        .filter(|&(&v, &d)| v != start && v != target && d <= 1)
-        .map(|(&v, _)| v)
-        .collect();
-    while let Some(leaf) = leaves.pop_front() {
-        if !removed_vertices.insert(leaf) {
-            continue;
-        }
-        if let Some(edges) = adj.get(&leaf) {
-            for &(nbr, link_id) in edges {
-                if removed_links.insert(link_id) {
-                    if let Some(d) = degree.get_mut(&nbr) {
-                        *d = d.saturating_sub(1);
-                        if nbr != start && nbr != target && *d <= 1 && !removed_vertices.contains(&nbr)
-                        {
-                            leaves.push_back(nbr);
-                        }
-                    }
+    // A branch attached at a single articulation cannot lie on a simple endpoint
+    // path. Track DFS low links, treating the target as connected to a virtual
+    // ancestor of the start so the whole chain of endpoint blocks survives.
+    let mut discovery = BTreeMap::from([(start, 1)]);
+    let mut low = BTreeMap::from([(start, 1)]);
+    let mut covered = Vec::new();
+    let mut stack = vec![(start, None, 0, adj[&start].iter())];
+    while let Some((vertex, incoming, offset, edges)) = stack.last_mut() {
+        let v = *vertex;
+        if let Some(&(next, edge)) = edges.next() {
+            if Some(edge) == *incoming {
+                continue;
+            }
+            if let Some(&order) = discovery.get(&next) {
+                if order < discovery[&v] {
+                    low.insert(v, low[&v].min(order));
+                    covered.push(edge);
                 }
+            } else {
+                let order = discovery.len() + 1;
+                discovery.insert(next, order);
+                low.insert(next, if next == target { 0 } else { order });
+                stack.push((next, Some(edge), covered.len(), adj[&next].iter()));
+                covered.push(edge);
+            }
+        } else {
+            let begin = *offset;
+            stack.pop();
+            if let Some(&(parent, ..)) = stack.last() {
+                if low[&v] >= discovery[&parent] {
+                    covered.truncate(begin);
+                }
+                low.insert(parent, low[&parent].min(low[&v]));
             }
         }
     }
-
-    // Collect edges in the remaining connected component containing both `start` and `target`.
-    let mut visited: BTreeSet<SegVertex<'_>> = BTreeSet::new();
-    let mut queue: VecDeque<SegVertex<'_>> = VecDeque::new();
-    let mut component_links: BTreeSet<&'a str> = BTreeSet::new();
-    visited.insert(start);
-    queue.push_back(start);
-    while let Some(curr) = queue.pop_front() {
-        if let Some(edges) = adj.get(&curr) {
-            for &(nbr, link_id) in edges {
-                if removed_links.contains(link_id) || removed_vertices.contains(&nbr) {
-                    continue;
-                }
-                component_links.insert(link_id);
-                if visited.insert(nbr) {
-                    queue.push_back(nbr);
-                }
-            }
-        }
-    }
-    if visited.contains(&target) {
-        Some(component_links)
-    } else {
-        None
-    }
+    discovery.contains_key(&target).then(|| covered.into_iter().collect())
 }

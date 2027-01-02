@@ -1786,3 +1786,16 @@ it("recognizes eth shorthand on a resolved hop without a network", () => {
   ];
   expect(communicationPathHighlight(bundle, "sock-front-telemetry")!.links.has(link.id)).toBe(true);
 });
+
+it("dims redundant links to a separate socket consumer", () => {
+  const bundle = multiSegmentCommVehicle();
+  const route = bundle.budgets.network.routes["if-front-radar-tracks"];
+  const trunk = bundle.model.links.find(l => l.id === "link-zcu-eth")!;
+  for (const id of ["branch", "backup"]) {
+    bundle.model.links.push({ ...trunk, id, from_node: "node-zcu-front", to_node: "node-ivi-display" });
+    route.traversed_links.push(id);
+  }
+  const path = communicationPathHighlight(bundle, "sock-front-telemetry")!;
+  expect([...path.links].sort()).toEqual(["link-ccu-eth", "link-zcu-eth"]);
+  expect(path.nodes.has("node-ivi-display")).toBe(false);
+});

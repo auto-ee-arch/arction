@@ -2070,3 +2070,42 @@ fn disconnected_mapped_signal_stays_in_setup_guide_even_when_rule_is_off() {
             u.interface_id == "if-radar-obj" && u.reasons.iter().any(|r| r.contains("route"))));
     }
 }
+
+#[test]
+fn parallel_links_to_another_consumer_are_not_socket_coverage() {
+    let extra = "  - {id: link-backup, name: Backup, from_node: node-cam, from_port: eth2, to_node: node-zcu, to_port: eth2, max_bandwidth_mbps: 1000.0, domain: domain-adas}\n";
+    let comm = format!(r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-next
+    name: Next hop
+    protocol: udp
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
+    consumers: [{{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}}]
+"#);
+    let dir = eth_project(2, "", &format!("{DEFAULT_NETWORKS}{extra}"), &comm);
+    let root = dir.path();
+    let nodes = root.join("physical/nodes/nodes.yaml");
+    fs::write(&nodes, fs::read_to_string(&nodes).unwrap().replace("    ports:\n", "    ports:\n      - {id: eth2, technology: ethernet, ethernet: {vlan_network: net-eth, pvid: 10}}\n")).unwrap();
+    let logical = root.join("logical/adas.yaml");
+    let text = fs::read_to_string(&logical).unwrap();
+    fs::write(&logical, text.replace("producer: fn-zone\n    consumers: [fn-perc]", "producer: fn-zone\n    consumers: [fn-perc, fn-cam]\n    tsn_stream: {stream_id: radar, traffic_class: 6}")).unwrap();
+    fs::write(root.join("allocations/routes.yaml"), r#"interface_routes:
+  - id: route-radar
+    domain: domain-adas
+    interface: if-radar-obj
+    path: [link-cam-zcu]
+    redundant_paths: [[link-backup]]
+    shared_points: [node-zcu, node-cam]
+  - id: route-ccu
+    domain: domain-adas
+    interface: if-radar-obj
+    path: [link-zcu-sw, link-ccu-sw]
+"#).unwrap();
+    let report = check_project(root);
+    let route = &report.budgets.network.routes["if-radar-obj"];
+    assert_eq!(route.traversed_links.len(), 4, "{:?}", report.problems);
+    assert!(report.problems.iter().any(|p| p.code == "unpacked_interface"
+        && p.message.contains("link-backup")));
+    assert!((report.budgets.network.links["link-backup"].avg_mbps - 0.08).abs() < 1e-6);
+}

@@ -1173,3 +1173,24 @@ fn frame_and_schedule_table_support_explicit_owner_override_in_schema_ownership_
         Some("controls")
     );
 }
+
+#[test]
+fn split_event_frames_share_explicit_average_and_peak_rates() {
+    let dir = routed("");
+    let file = dir.path().join("logical/signals.yaml");
+    fs::write(&file, fs::read_to_string(&file).unwrap()
+        .replace("payload_bytes: 2\n    rate_hz: 10", "avg_mbps: 0.00032\n    peak_mbps: 0.00064")
+        .replace("length_bits: 16", "length_bits: 8\n      - id: quality\n        name: Quality\n        type: uint\n        length_bits: 8")).unwrap();
+    let extra = PDU.trim_start_matches("pdus:\n").replace("motion-data", "quality-data")
+        .replace("velocity", "quality");
+    let can = BUS.split("  - id: motion-lin").next().unwrap()
+        .replace("fd: true", "fd: false").replace("brs: true", "brs: false")
+        .replace("send_type: cyclic\n    cycle_ms: 10", "send_type: event");
+    let second = can.trim_start_matches("frames:\n").replace("motion-", "quality-").replace("0x101", "0x102");
+    fs::write(dir.path().join("pack/pdus.yml"), format!("{PDU}{extra}{can}{second}")).unwrap();
+    let report = check_project(dir.path());
+    // Two four-byte event frames at 5 and 10 Hz, 380 equivalent bits each.
+    let load = &report.budgets.network.networks["front"];
+    assert!((load.avg_mbps - 0.0038).abs() < 1e-10, "{load:?}");
+    assert!((load.peak_mbps - 0.0076).abs() < 1e-10);
+}

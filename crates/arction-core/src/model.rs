@@ -597,8 +597,8 @@ impl Frame {
 
 impl Interface {
     /// Average and peak frame rate (Hz) implied by this Interface for a PDU of `pdu_length_bytes`.
-    pub(crate) fn pdu_rate_hz(&self, pdu_length_bytes: Option<u64>) -> (f64, f64) {
-        let payload_bits = pdu_length_bytes.unwrap_or_default().max(1) as f64 * 8.0;
+    pub(crate) fn pdu_rate_hz(&self, pdu_length_bytes: Option<impl Into<u128>>) -> (f64, f64) {
+        let payload_bits = pdu_length_bytes.map(Into::into).unwrap_or_default().max(1) as f64 * 8.0;
         let frequency = |mbps: Option<f64>| {
             self.rate_hz.unwrap_or_else(|| {
                 mbps.or(self.bandwidth_mbps).unwrap_or_default() * 1_000_000.0 / payload_bits

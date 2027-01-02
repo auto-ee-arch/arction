@@ -225,7 +225,7 @@ impl<'a> SocketPacking<'a> {
                 };
                 vlan = vlan.or(target.signal.vlan_id);
                 if pdu.length_kind == LengthKind::Fixed {
-                    let (sig_avg, sig_peak) = target.signal.pdu_rate_hz(pdu.length_bytes);
+                    let (sig_avg, sig_peak) = result.signals.rate_hz(target.signal);
                     avg_hz = avg_hz.max(sig_avg);
                     peak_hz = peak_hz.max(sig_peak);
                 }

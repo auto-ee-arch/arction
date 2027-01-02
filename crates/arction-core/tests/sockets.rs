@@ -2109,3 +2109,49 @@ socket_connections:
         && p.message.contains("link-backup")));
     assert!((report.budgets.network.links["link-backup"].avg_mbps - 0.08).abs() < 1e-6);
 }
+
+#[test]
+fn split_fixed_udp_charges_each_resource_once() {
+    let dir = eth_project(
+        2,
+        "rules: {unpacked_interface: off}",
+        DEFAULT_NETWORKS,
+        r#"pdus:
+  - id: pdu-a
+    name: A
+    length_kind: fixed
+    length_bytes: 100
+    mappings: [{element: de-a, start_bit: 0, byte_order: little_endian}]
+  - id: pdu-b
+    name: B
+    length_kind: fixed
+    length_bytes: 100
+    mappings: [{element: de-b, start_bit: 0, byte_order: little_endian}]
+socket_connections:
+  - id: sock-cam
+    name: Camera
+    protocol: udp
+    network: net-eth
+    pdus: [pdu-a, pdu-b]
+    provider: {node: node-cam, ip: 10.10.0.21, l4_port: dynamic}
+    consumers: [{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}]
+"#,
+    );
+    let path = dir.path().join("logical/adas.yaml");
+    let source = fs::read_to_string(&path).unwrap();
+    let mut camera = source
+        .split("  - id: if-radar-obj")
+        .next()
+        .unwrap()
+        .to_string();
+    camera.push_str("    data_elements:\n      - {id: de-a, name: A, type: uint, length_bits: 32}\n      - {id: de-b, name: B, type: uint, length_bits: 32}\n");
+    fs::write(path, camera.replace("320.0", "1.0").replace("450.0", "2.0")).unwrap();
+    let report = check_project(dir.path());
+    assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
+    let budget = &report.budgets.network;
+    // 625 pairs per second. Each datagram costs 146 bytes untagged, 150 tagged.
+    for (load, avg) in [(&budget.networks["net-eth"], 1.5), (&budget.links["link-cam-zcu"], 1.46)] {
+        assert!((load.avg_mbps - avg).abs() < 1e-6, "{}", load.avg_mbps);
+        assert!((load.peak_mbps - 2. * avg).abs() < 1e-6);
+    }
+}

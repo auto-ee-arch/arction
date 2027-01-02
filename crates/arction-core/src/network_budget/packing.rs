@@ -20,6 +20,7 @@ pub(super) enum SignalPacking<'a> {
 #[derive(Default)]
 pub(super) struct SignalPackingIndex<'a> {
     signals: BTreeMap<&'a str, SignalPacking<'a>>,
+    fixed_bytes: BTreeMap<&'a str, u128>,
 }
 
 impl<'a> SignalPackingIndex<'a> {
@@ -28,11 +29,18 @@ impl<'a> SignalPackingIndex<'a> {
         let mut opaque_pdus: BTreeMap<&'a str, BTreeSet<&'a str>> = BTreeMap::new();
         let mut element_pdus: BTreeMap<&'a str, BTreeSet<&'a str>> = BTreeMap::new();
 
+        let mut fixed_bytes = BTreeMap::new();
         for p in &project.pdus {
+            let mut counted = BTreeSet::new();
             for m in &p.item.mappings {
                 let Some(target) = signals.resolve(m) else {
                     continue;
                 };
+                // Multiple elements from one signal in this PDU share its payload.
+                if counted.insert(target.signal.id.as_str()) {
+                    *fixed_bytes.entry(target.signal.id.as_str()).or_default() +=
+                        u128::from(p.item.length_bytes.unwrap_or_default());
+                }
                 if let Some(element) = target.element {
                     element_pdus
                         .entry(element.id.as_str())
@@ -78,7 +86,11 @@ impl<'a> SignalPackingIndex<'a> {
             }
         }
 
-        Self { signals: index }
+        Self { signals: index, fixed_bytes }
+    }
+
+    pub fn rate_hz(&self, signal: &Interface) -> (f64, f64) {
+        signal.pdu_rate_hz(self.fixed_bytes.get(signal.id.as_str()).copied())
     }
 
     pub fn pdu_ids(&self, signal: &str) -> BTreeSet<&'a str> {

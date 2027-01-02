@@ -295,13 +295,9 @@ export function useDesktopProject({
   );
 
   const handleSaveProjectFile = useCallback(
-    async (relPath: string, content: string) => {
-      try {
-        const res = await backend.writeProjectFile(relPath, content);
-        applyUpdatedSnapshot(res.snapshot);
-      } catch (err: unknown) {
-        throw new Error(formatDesktopError(err).message);
-      }
+    async (relPath: string, content: string, expectedContent: string, overwrite: boolean) => {
+      const res = await backend.writeProjectFile(relPath, content, expectedContent, overwrite);
+      applyUpdatedSnapshot(res.snapshot);
     },
     [backend, applyUpdatedSnapshot],
   );

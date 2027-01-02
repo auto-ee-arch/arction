@@ -1,3 +1,4 @@
+import { formatDesktopError } from "./ipc";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Annotation,
@@ -36,7 +37,7 @@ export interface YamlSourcePaneProps {
   jumpRequest?: number;
   onToggleExpanded: () => void;
   onReadFile: (relPath: string) => Promise<string>;
-  onSaveFile: (relPath: string, content: string) => Promise<void>;
+  onSaveFile: (relPath: string, content: string, expectedContent: string, overwrite: boolean) => Promise<void>;
 }
 
 const ProgrammaticSync = Annotation.define<boolean>();
@@ -288,15 +289,16 @@ export function YamlSourcePane({
       const seq = ++loadSeqRef.current;
       setLoadingFile(true);
       setErrorMessage(null);
-      setDiskChangedNotice(false);
       setSwitchWarning(null);
       try {
         const content = await onReadFile(relPath);
         if (seq !== loadSeqRef.current) return;
         if (isDirtyRef.current) {
-          setDiskChangedNotice(true);
+          setDiskChangedNotice(content !== savedContentRef.current);
           return;
         }
+        setDiskChangedNotice(false);
+        draftRef.current = null;
         savedContentRef.current = content;
         loadedFileRef.current = relPath;
         setIsDirty(false);
@@ -317,7 +319,8 @@ export function YamlSourcePane({
     [onReadFile, applyHighlightAndScroll, createEditorState],
   );
 
-  const handleSave = useCallback(async () => {
+  const handleSave = useCallback(async (overwrite = false) => {
+    if (diskChangedNotice && !overwrite) return;
     const view = editorViewRef.current;
     if (!view || saving || !isDirtyRef.current || loadedFileRef.current !== activeFileRef.current) return;
     const fileToSave = activeFileRef.current;
@@ -326,7 +329,7 @@ export function YamlSourcePane({
     setErrorMessage(null);
     setStatusMessage(null);
     try {
-      await onSaveFile(fileToSave, content);
+      await onSaveFile(fileToSave, content, savedContentRef.current, overwrite);
       savedContentRef.current = content;
       isDirtyRef.current = (editorViewRef.current ? sourceText(editorViewRef.current.state) : draftRef.current ?? content) !== content;
       setIsDirty(isDirtyRef.current);
@@ -334,11 +337,15 @@ export function YamlSourcePane({
       setSwitchWarning(null);
       setStatusMessage(`Saved ${fileToSave}`);
     } catch (err: unknown) {
-      setErrorMessage(err instanceof Error ? err.message : String(err));
+      if (err && typeof err === "object" && "code" in err && err.code === "file_conflict") {
+        setDiskChangedNotice(true);
+      } else {
+        setErrorMessage(formatDesktopError(err).message);
+      }
     } finally {
       setSaving(false);
     }
-  }, [onSaveFile, saving, sourceText]);
+  }, [onSaveFile, saving, sourceText, diskChangedNotice]);
 
   const handleSaveRef = useRef(handleSave);
   useEffect(() => {
@@ -388,8 +395,7 @@ export function YamlSourcePane({
     const revised = prevRevisionRef.current !== modelRevision;
     prevRevisionRef.current = modelRevision;
     if (isDirtyRef.current) {
-      if (revised) setDiskChangedNotice(true);
-      return;
+      if (!revised) return;
     }
     void loadFileIntoEditor(activeFile);
     return invalidateRead;
@@ -520,6 +526,12 @@ export function YamlSourcePane({
                 Reload from Disk
               </button>
             )}
+            {diskChangedNotice && isDirty && (
+              <button type="button" className="arction-desktop-btn arction-desktop-btn--sm"
+                disabled={saving} onClick={() => void handleSave(true)}>
+                Overwrite Disk
+              </button>
+            )}
             {isDirty && (
               <button
                 type="button"
@@ -533,7 +545,7 @@ export function YamlSourcePane({
             <button
               type="button"
               className="arction-desktop-btn arction-desktop-btn--sm"
-              disabled={saving || !isDirty}
+              disabled={saving || !isDirty || diskChangedNotice}
               onClick={() => void handleSave()}
             >
               {saving ? "Saving…" : "Save YAML"}

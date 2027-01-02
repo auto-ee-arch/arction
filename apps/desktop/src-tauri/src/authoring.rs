@@ -494,6 +494,7 @@ pub fn write_project_yaml_file(
     project_root: &Path,
     rel_path: &str,
     content: &str,
+    expected_content: Option<&str>,
     tracker: Option<&dyn WriteObserver>,
 ) -> Result<ProjectFileWriteResponse, DesktopCommandError> {
     let (clean, abs_path) = resolve_safe_project_file(project_root, rel_path)?;
@@ -515,6 +516,12 @@ pub fn write_project_yaml_file(
             ))
         }
     };
+    if expected_content.is_some_and(|expected| previous.as_deref() != Some(expected.as_bytes())) {
+        return Err(DesktopCommandError::new(
+            DesktopErrorCode::FileConflict,
+            format!("'{clean}' changed on disk. Reload or explicitly overwrite the file."),
+        ));
+    }
     if let Some(tracker) = tracker {
         tracker.before_write(&clean, content.as_bytes());
     }

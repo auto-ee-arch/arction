@@ -71,6 +71,7 @@ export type DesktopErrorCode =
   | "matrix_export_failed"
   | "layout_error"
   | "mutation_error"
+  | "file_conflict"
   | "file_error"
   | "state_lock_error"
   | "no_project_open"
@@ -388,6 +389,8 @@ export interface DesktopBackend {
   writeProjectFile(
     relPath: string,
     content: string,
+    expectedContent: string,
+    overwrite: boolean,
   ): Promise<ProjectFileWriteResponse>;
   updateReprogrammingBudgetConfig(
     config: ReprogrammingBudgetConfigInput,
@@ -611,11 +614,13 @@ export function createTauriBackend(): DesktopBackend {
       return invoke<ProjectFileContent>("read_project_file", { relPath });
     },
 
-    async writeProjectFile(relPath, content) {
+    async writeProjectFile(relPath, content, expectedContent, overwrite) {
       assertTauriRuntime();
       return invoke<ProjectFileWriteResponse>("write_project_file", {
         relPath,
         content,
+        expectedContent,
+        overwrite,
       });
     },
 

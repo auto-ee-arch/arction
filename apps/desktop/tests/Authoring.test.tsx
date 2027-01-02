@@ -898,6 +898,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       expect(writeProjectFile).toHaveBeenCalledWith(
         "logical/adas.yaml",
         updatedText,
+        docText, false,
       );
     });
     // Canvas/Explorer immediately reflects the saved YAML edit
@@ -1267,6 +1268,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       expect(writeProjectFile).toHaveBeenCalledWith(
         ".arction/views/custom-logical.layout.yaml",
         nextDoc,
+        "# .arction/views/custom-logical.layout.yaml\n", false,
       );
     });
   });
@@ -2844,7 +2846,7 @@ it("preserves CRLF through YAML edit, undo, collapse and save", async () => {
   const content = "# Header\r\nfunctions: []\r\n";
   const props = {
     model: createAuthoringFixtureBundle(), selectedEntityId: "fn-perception", modelRevision: 1,
-    onToggleExpanded: vi.fn(), onReadFile: async () => content, onSaveFile: vi.fn(async (_file: string, _content: string) => {}),
+    onToggleExpanded: vi.fn(), onReadFile: async () => content, onSaveFile: vi.fn<(path: string, content: string) => Promise<void>>().mockResolvedValue(undefined),
   };
   const { container, rerender } = render(<YamlSourcePane {...props} expanded />);
   const editor = () => EditorView.findFromDOM(container.querySelector(".cm-content")!)!;
@@ -2858,4 +2860,38 @@ it("preserves CRLF through YAML edit, undo, collapse and save", async () => {
   rerender(<YamlSourcePane {...props} expanded />);
   fireEvent.click(screen.getByRole("button", { name: "Save YAML" }));
   await waitFor(() => expect(props.onSaveFile.mock.calls[0]?.[1]).toBe("# Draft\r\n" + content));
+});
+
+it("guards YAML saves and preserves the draft until explicit overwrite or reload", async () => {
+  let disk = "# Original\n";
+  const onSaveFile = vi.fn().mockRejectedValueOnce({ code: "file_conflict", message: "Disk changed" })
+    .mockResolvedValue(undefined);
+  const props = {
+    model: createAuthoringFixtureBundle(), selectedEntityId: "fn-perception", expanded: true,
+    onToggleExpanded: vi.fn(), onReadFile: vi.fn(async () => disk), onSaveFile,
+  };
+  const pane = (modelRevision: number) => <YamlSourcePane {...props} modelRevision={modelRevision} />;
+  const { container, rerender } = render(pane(1));
+  const editor = () => EditorView.findFromDOM(container.querySelector(".cm-content")!)!;
+  await waitFor(() => expect(editor().state.doc.toString()).toBe(disk));
+  const edit = () => act(() => editor().dispatch({ changes: { from: 0, insert: "# Draft\n" } }));
+  edit();
+  rerender(pane(2));
+  await waitFor(() => expect(props.onReadFile).toHaveBeenCalledTimes(2));
+  const save = screen.getByRole("button", { name: "Save YAML" }) as HTMLButtonElement;
+  expect(save.disabled).toBe(false);
+  disk = "# External\n";
+  fireEvent.click(save);
+  const overwrite = await screen.findByRole("button", { name: "Overwrite Disk" });
+  expect(save.disabled).toBe(true);
+  fireEvent.keyDown(editor().contentDOM, { key: "s", ctrlKey: true });
+  expect(onSaveFile).toHaveBeenCalledTimes(1);
+  expect(onSaveFile).toHaveBeenCalledWith("logical/adas.yaml", "# Draft\n# Original\n", "# Original\n", false);
+  fireEvent.click(overwrite);
+  await waitFor(() => expect(screen.queryByTestId("yaml-dirty-indicator")).toBeNull());
+  expect(onSaveFile).toHaveBeenLastCalledWith("logical/adas.yaml", "# Draft\n# Original\n", "# Original\n", true);
+  edit();
+  rerender(pane(3));
+  fireEvent.click(await screen.findByRole("button", { name: "Reload from Disk" }));
+  await waitFor(() => expect(editor().state.doc.toString()).toBe(disk));
 });

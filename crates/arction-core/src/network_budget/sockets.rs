@@ -155,7 +155,7 @@ impl SocketTopologyContext<'_> {
 }
 
 /// A switch can terminate a carried signal only when it hosts one of its functions.
-pub(super) fn forwarding_endpoints(project: &LoadedProject) -> BTreeMap<&str, &str> {
+pub(super) fn forwarding_endpoints(project: &LoadedProject) -> BTreeMap<(&str, &str), &str> {
     let switches: BTreeSet<_> = project.nodes.iter()
         .filter(|n| n.item.kind == crate::model::NodeKind::Switch)
         .map(|n| n.item.id.as_str())
@@ -178,17 +178,15 @@ pub(super) fn forwarding_endpoints(project: &LoadedProject) -> BTreeMap<&str, &s
             if !switches.contains(node) {
                 continue;
             }
-            let terminates = sc.pdus.iter()
-                .filter_map(|id| pdus.get(id.as_str()))
-                .flat_map(|p| signals.pdu_interfaces(p))
-                .any(|iface| {
-                    iface.producer_id().into_iter()
+            for id in &sc.pdus {
+                let Some(pdu) = pdus.get(id.as_str()) else { continue };
+                if signals.pdu_interfaces(pdu).into_iter().any(|iface| {
+                    !iface.producer_id().into_iter()
                         .chain(iface.consumers.iter().map(String::as_str))
                         .any(|f| hosts.get(f) == Some(&node))
-                });
-            if !terminates {
-                invalid.insert(sc.id.as_str(), node);
-                break;
+                }) {
+                    invalid.insert((sc.id.as_str(), id.as_str()), node);
+                }
             }
         }
     }
@@ -242,7 +240,7 @@ impl<'a> SocketPacking<'a> {
         let invalid = forwarding_endpoints(project);
         for sourced in &project.socket_connections {
             let sc = &sourced.item;
-            if let Some(node) = invalid.get(sc.id.as_str()) {
+            if let Some(node) = sc.pdus.iter().find_map(|id| invalid.get(&(sc.id.as_str(), id.as_str()))) {
                 problems.push(Problem {
                     code: "invalid_socket_endpoint".into(),
                     severity: Severity::Error,
@@ -254,9 +252,11 @@ impl<'a> SocketPacking<'a> {
                         sc.id
                     ),
                 });
-                continue;
             }
             for pdu_id in &sc.pdus {
+                if invalid.contains_key(&(sc.id.as_str(), pdu_id.as_str())) {
+                    continue;
+                }
                 let Some(&pdu) = pdus_by_id.get(pdu_id.as_str()) else {
                     continue;
                 };

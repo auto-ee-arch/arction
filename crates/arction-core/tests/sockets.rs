@@ -2026,3 +2026,32 @@ socket_connections:
     assert!(report.problems.iter().any(|p| p.code == "invalid_socket_endpoint"
         && p.entity_id.as_deref() == Some("sock-next")));
 }
+
+#[test]
+fn local_pdus_do_not_authorize_transit_at_a_switch() {
+    let comm = format!(r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-next
+    name: Next hop
+    protocol: tcp
+    pdus: [pdu-radar, pdu-cam]
+    provider: {{node: node-sw, ip: 10.10.0.40, l4_port: dynamic}}
+    consumers: [{{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}}]
+  - id: sock-first
+    name: First hop
+    protocol: tcp
+    pdus: [pdu-radar, pdu-plan]
+    provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
+    consumers: [{{node: node-sw, ip: 10.10.0.40, l4_port: 5000}}]
+"#);
+    let dir = eth_project(2, "", DEFAULT_NETWORKS, &comm);
+    let alloc = dir.path().join("allocations/alloc.yaml");
+    fs::write(&alloc, fs::read_to_string(&alloc).unwrap()
+        .replace("node-cam", "node-sw")
+        .replace("fn-plan, node: node-ccu", "fn-plan, node: node-sw")).unwrap();
+    let report = check_project(dir.path());
+    assert_eq!(report.problems.iter().filter(|p| p.code == "invalid_socket_endpoint").count(), 2);
+    assert!(report.problems.iter().any(|p| p.code == "unpacked_interface"
+        && p.entity_id.as_deref() == Some("if-radar-obj")));
+    assert!((report.budgets.network.links["link-ccu-sw"].avg_mbps - 320.08).abs() < 1e-6);
+}

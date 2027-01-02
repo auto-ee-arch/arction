@@ -203,10 +203,10 @@ impl<'a> PackingCompletenessIndex<'a> {
         let mut sockets_by_pdu: BTreeMap<String, Vec<Cow<'a, SocketConnection>>> = BTreeMap::new();
         let invalid = super::sockets::forwarding_endpoints(project);
         for sc in &project.socket_connections {
-            if invalid.contains_key(sc.item.id.as_str()) {
-                continue;
-            }
             for pdu_id in &sc.item.pdus {
+                if invalid.contains_key(&(sc.item.id.as_str(), pdu_id.as_str())) {
+                    continue;
+                }
                 sockets_by_pdu
                     .entry(pdu_id.clone())
                     .or_default()

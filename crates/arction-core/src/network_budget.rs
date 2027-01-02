@@ -1,7 +1,7 @@
 mod frames;
 mod packing;
 mod sockets;
-pub(crate) use packing::PackingCompletenessIndex;
+pub(crate) use packing::{PackingCompletenessIndex, SignalPackingIndex};
 pub(crate) use sockets::{
     segment_links_between, segment_vertices, socket_covered_eth_links, SegVertex, SocketTopologyContext,
 };

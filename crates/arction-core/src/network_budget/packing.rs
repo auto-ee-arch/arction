@@ -18,7 +18,7 @@ pub(super) enum SignalPacking<'a> {
 }
 
 #[derive(Default)]
-pub(super) struct SignalPackingIndex<'a> {
+pub(crate) struct SignalPackingIndex<'a> {
     signals: BTreeMap<&'a str, SignalPacking<'a>>,
     fixed_bytes: BTreeMap<&'a str, u128>,
 }
@@ -104,7 +104,7 @@ impl<'a> SignalPackingIndex<'a> {
         }
     }
 
-    pub fn charge(
+    pub(super) fn charge(
         &self,
         load: &mut BandwidthLoad,
         signal: &str,

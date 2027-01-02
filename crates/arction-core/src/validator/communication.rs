@@ -476,6 +476,7 @@ fn validate_schedules(project: &LoadedProject, problems: &mut Vec<Problem>) {
         .collect();
     let pdus: BTreeMap<_, _> = project.pdus.iter().map(|s| (&s.item.id, &s.item)).collect();
     let signals = project.signal_index();
+    let rates = crate::network_budget::SignalPackingIndex::build(project);
     let mut scheduled = BTreeSet::new();
     for source in &project.schedule_tables {
         let t = &source.item;
@@ -548,7 +549,7 @@ fn validate_schedules(project: &LoadedProject, problems: &mut Vec<Problem>) {
                 let mut checked = BTreeSet::new();
                 for target in pdu.mappings.iter().filter_map(|m| signals.resolve(m)) {
                     let signal = target.signal;
-                    let (_, peak_hz) = signal.pdu_rate_hz(pdu.length_bytes);
+                    let (_, peak_hz) = rates.rate_hz(signal);
                     if checked.insert(&signal.id) && peak_hz > 0.0 && gap * peak_hz > 1000. + 1e-8 {
                         fail(
                             "lin_rate_violation",

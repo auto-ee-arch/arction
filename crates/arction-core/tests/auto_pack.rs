@@ -1761,3 +1761,36 @@ fn extending_a_switched_route_reuses_the_producer_and_keeps_the_existing_socket(
     let again = suggest_pack(root, &options).unwrap();
     assert!(!again.has_conflicts && again.entities.is_empty() && again.remaining_unpacked.is_empty());
 }
+
+fn split_fixed_project(network: &str) -> TempDir {
+    let dir = two_node_project(network, TAPS, 8, 20);
+    let path = dir.path().join("logical/signals.yaml");
+    fs::write(&path, fs::read_to_string(&path).unwrap().replace("payload_bytes: 8\n    rate_hz: 20", "avg_mbps: 0.0032
+    peak_mbps: 0.0032
+    data_elements:
+      - {id: first, name: First, type: uint, length_bits: 32}
+      - {id: second, name: Second, type: uint, length_bits: 32}")).unwrap();
+    write_file(dir.path(), "communication/pdus.yaml", "pdus:
+  - {id: one, name: One, length_kind: fixed, length_bytes: 4, mappings: [{element: first, start_bit: 0, byte_order: little_endian}]}
+  - {id: two, name: Two, length_kind: fixed, length_bytes: 4, mappings: [{element: second, start_bit: 0, byte_order: little_endian}]}
+");
+    dir
+}
+
+#[test]
+fn split_fixed_auto_pack_can_uses_the_combined_period() {
+    let dir = split_fixed_project(&LIN.replace("technology: lin", "technology: can").replace("0.0192", "1.0"));
+    let plan = suggest_pack(dir.path(), &PackOptions::default()).unwrap();
+    assert!(!plan.has_conflicts, "{:?} {:?}", plan.conflict_messages, check_project(dir.path()).problems);
+    assert_eq!(plan.draft_yaml.matches("cycle_ms: 20").count(), 2, "{}", plan.draft_yaml);
+}
+
+#[test]
+fn split_fixed_auto_pack_lin_fits_both_frames_in_one_period() {
+    let dir = split_fixed_project(LIN);
+    let plan = suggest_pack(dir.path(), &PackOptions::default()).unwrap();
+    let draft: arction_core::model::CommunicationFile = serde_yaml_ng::from_str(&plan.draft_yaml).unwrap();
+    assert_eq!(draft.schedule_tables.len(), 1);
+    assert_eq!(draft.schedule_tables[0].slots.len(), 2);
+    assert!(!plan.has_conflicts, "{:?}", plan.conflict_messages);
+}

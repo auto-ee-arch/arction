@@ -181,6 +181,10 @@ impl Planner<'_> {
         bus_nets: &[&Network],
     ) {
         // 2. Draft Frames for uncovered bus segments.
+        let payload: u128 = iface_pdus.iter()
+            .filter_map(|id| self.pdu_lengths.get(id).copied().flatten())
+            .map(u128::from).sum();
+        let (_, peak_hz) = iface.pdu_rate_hz(Some(payload));
         for pdu_id in iface_pdus {
             let Some(Some(pdu_len)) = self.pdu_lengths.get(pdu_id).copied() else {
                 continue;
@@ -218,7 +222,6 @@ impl Planner<'_> {
                                 .can_fd
                                 .as_ref()
                                 .is_none_or(|c| c.data_bitrate_kbps > c.arbitration_bitrate_kbps);
-                        let (_, peak_hz) = iface.pdu_rate_hz(Some(pdu_len));
                         let (send_type, cycle_ms) = if peak_hz > 0.0 {
                             (SendType::Cyclic, Some(round_ms(1000.0 / peak_hz)))
                         } else {
@@ -285,7 +288,7 @@ impl Planner<'_> {
                     fields,
                 };
                 if matches!(frame.fields, FrameFields::Lin { .. }) {
-                    match lin::PendingLinSlot::new(&frame, iface, net) {
+                    match lin::PendingLinSlot::new(&frame, iface, net, peak_hz) {
                         Ok(slot) => self
                             .pending_lin_slots
                             .entry(net.id.clone())

@@ -8,7 +8,7 @@
       "properties": {
         "domain": {
           "$ref": "#/definitions/SlugId",
-          "description": "Optional Domain ID overriding the target Node's Domain for Owner inheritance."
+          "description": "Legacy field. Ownership follows the target Node's Domain unless owner is set."
         },
         "id": {
           "$ref": "#/definitions/SlugId"

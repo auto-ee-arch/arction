@@ -1875,6 +1875,28 @@ fn resolve_and_validate_owners(
     project: &LoadedProject,
     problems: &mut Vec<Problem>,
 ) -> BTreeMap<String, String> {
+    let mut check_domain = |id: &str, file: &str, line, declared: Option<&str>, inherited: Option<&str>| {
+        if declared.is_some() && declared != inherited {
+            problems.push(Problem {
+                code: "ignored_ownership_domain".into(),
+                severity: Severity::Warning,
+                message: format!("'{id}' ignores conflicting legacy domain for ownership. Set owner to override inheritance."),
+                file: Some(file.into()),
+                line,
+                entity_id: Some(id.into()),
+            });
+        }
+    };
+    let signals = project.signal_index();
+    for pdu in &project.pdus {
+        check_domain(&pdu.item.id, &pdu.file, pdu.span.map(|s| s.start_line),
+            pdu.item.domain.as_deref(), signals.pdu_domain(&pdu.item));
+    }
+    let node_domains = project.node_domains();
+    for route in &project.diagnostic_routes {
+        check_domain(&route.item.id, &route.file, route.span.map(|s| s.start_line),
+            route.item.domain.as_deref(), node_domains.get(route.item.target.as_str()).copied().flatten());
+    }
     let resolver = OwnerResolver::from_project(project);
     let mut resolved = BTreeMap::new();
 

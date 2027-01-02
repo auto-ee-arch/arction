@@ -2155,3 +2155,34 @@ socket_connections:
         assert!((load.peak_mbps - 2. * avg).abs() < 1e-6);
     }
 }
+
+#[test]
+fn legacy_pdu_domain_cannot_redirect_ownership_or_socket_fallback() {
+    let comm = format!("{}\nsocket_connections:
+  - id: video
+    name: Video
+    protocol: udp
+    pdus: [pdu-cam]
+    provider: {{node: node-cam, ip: 10.10.0.21, l4_port: dynamic}}
+    consumers: [{{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}}]
+", BASE_PDUS.split("  - id: pdu-radar").next().unwrap().replace("name: Camera Video", "name: Camera Video\n    domain: domain-platform"));
+    let dir = eth_project(2, "", DEFAULT_NETWORKS, &comm);
+    let root = dir.path();
+    let teams = root.join("teams.yaml");
+    fs::write(&teams, fs::read_to_string(&teams).unwrap()
+        .replace("name: Platform}", "name: Platform, github_team: '@ee/platform'}")
+        .replace("name: ADAS}", "name: ADAS, github_team: '@ee/adas'}")
+        .replace("name: Override}", "name: Override, github_team: '@ee/override'}")).unwrap();
+    let report = check_project(root);
+    for id in ["video", "pdu-cam"] {
+        assert_eq!(report.resolved_owners[id], "team-adas");
+    }
+    assert!(report.problems.iter().any(|p| p.code == "ignored_ownership_domain"));
+    assert_eq!(build_pages_bundle(root).unwrap().model.pdus[0].item.domain.as_deref(), Some("domain-adas"));
+    let owners = arction_core::generate_codeowners(root).unwrap();
+    assert!(owners.content.contains("/communication/sockets.yaml @ee/adas\n"), "{}", owners.content);
+    fs::write(root.join("communication/sockets.yaml"), comm.replace("domain: domain-platform", "domain: domain-platform\n    owner: team-override")).unwrap();
+    let explicit = check_project(root);
+    assert_eq!(explicit.resolved_owners["pdu-cam"], "team-override");
+    assert_eq!(explicit.resolved_owners["video"], "team-adas");
+}

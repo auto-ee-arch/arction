@@ -1878,9 +1878,6 @@ impl<'a> SignalIndex<'a> {
     }
 
     pub(crate) fn pdu_domain(&self, pdu: &'a Pdu) -> Option<&'a str> {
-        if let Some(domain) = pdu.domain.as_deref() {
-            return Some(domain);
-        }
         let mut domains = pdu.mappings.iter().map(|mapping| {
             let producer = self.resolve(mapping)?.signal.producer_id()?;
             self.domains.get(producer).copied()

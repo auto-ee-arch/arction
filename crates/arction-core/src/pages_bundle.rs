@@ -1007,6 +1007,11 @@ fn build_bundle_model(
     for pdu in &mut pdus {
         pdu.item.domain = signals.pdu_domain(&pdu.item).map(str::to_owned);
     }
+    let node_domains = project.node_domains();
+    let mut diagnostic_routes = build_owned_list(&project.diagnostic_routes, resolved_owners, |r| &r.id);
+    for route in &mut diagnostic_routes {
+        route.item.domain = node_domains.get(route.item.target.as_str()).copied().flatten().map(str::to_owned);
+    }
     BundleModel {
         teams: build_governance_list(&project.teams, |t| &t.id),
         domains: build_governance_list(&project.domains, |d| &d.id),
@@ -1036,11 +1041,7 @@ fn build_bundle_model(
             |a| &a.id,
         ),
         interface_routes: build_owned_list(&project.interface_routes, resolved_owners, |r| &r.id),
-        diagnostic_routes: build_owned_list(
-            &project.diagnostic_routes,
-            resolved_owners,
-            |r| &r.id,
-        ),
+        diagnostic_routes,
     }
 }
 

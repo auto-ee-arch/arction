@@ -395,7 +395,8 @@
       ],
       "properties": {
         "domain": {
-          "$ref": "#/definitions/SlugId"
+          "$ref": "#/definitions/SlugId",
+          "description": "Legacy field. Ownership follows the producer Domain unless owner is set."
         },
         "e2e": {
           "$ref": "#/definitions/Protection"

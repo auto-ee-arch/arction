@@ -1052,7 +1052,7 @@ fn communication_schema() -> Value {
                 "required":["id","name","length_kind"],
                 "properties":{
                     "id":{"$ref":"#/definitions/SlugId"},"name":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},
-                    "owner":{"$ref":"#/definitions/SlugId"},"domain":{"$ref":"#/definitions/SlugId"},
+                    "owner":{"$ref":"#/definitions/SlugId"},"domain":{"$ref":"#/definitions/SlugId","description":"Legacy field. Ownership follows the producer Domain unless owner is set."},
                     "length_kind":{"enum":["fixed","variable"]},
                     "length_bytes":{"type":"integer","minimum":1},
                     "max_length_bytes":{"type":"integer","minimum":1},
@@ -1755,7 +1755,7 @@ fn allocations_schema() -> Value {
                     },
                     "domain": {
                         "$ref": "#/definitions/SlugId",
-                        "description": "Optional Domain ID overriding the target Node's Domain for Owner inheritance."
+                        "description": "Legacy field. Ownership follows the target Node's Domain unless owner is set."
                     },
                     "owner": {
                         "$ref": "#/definitions/SlugId",

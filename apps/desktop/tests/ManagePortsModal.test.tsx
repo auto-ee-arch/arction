@@ -379,3 +379,30 @@ it("keeps the catalog editable on an inherited Link and rejects a conflicting po
     { path: ["ports"], op: "set", value: [{ id: "p1", technology: "ethernet", ethernet: { pvid: 10 } }] },
   ]));
 });
+
+async function openEmptyPorts() {
+  const { backend, patchEntityFields } = createPortTestBackend();
+  render(<App backend={backend} />);
+  await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+  fireEvent.click(within(screen.getByTestId("search-results")).getByText("node-ccu", { selector: ".arction-mono" }));
+  fireEvent.click(screen.getByRole("button", { name: /manage ports/i }));
+  return { modal: within(screen.getByRole("dialog", { name: /manage communication ports/i })), patchEntityFields };
+}
+
+it("rejects exhausted port numbers without adding a partial batch or duplicate", async () => {
+  const { modal } = await openEmptyPorts();
+  const add = (count: number) => {
+    fireEvent.change(modal.getByLabelText("Batch Count"), { target: { value: String(count) } });
+    fireEvent.change(modal.getByLabelText("Batch Start Index"), { target: { value: "9007199254740991" } });
+    fireEvent.click(modal.getByRole("button", { name: /batch add/i }));
+  };
+  add(2);
+  expect(modal.getByRole("alert").textContent).toMatch(/index/i);
+  expect(modal.queryByDisplayValue("eth9007199254740991")).toBeNull();
+  add(1);
+  add(1);
+  expect(modal.getByRole("alert").textContent).toMatch(/index/i);
+  fireEvent.click(modal.getByRole("button", { name: /^duplicate$/i }));
+  expect(modal.getByRole("alert").textContent).toMatch(/index/i);
+  expect(modal.getAllByRole("button", { name: /^duplicate$/i })).toHaveLength(1);
+});

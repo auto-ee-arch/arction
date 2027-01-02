@@ -51,20 +51,12 @@ export interface BatchPortSpec {
 export function generateBatchPorts(
   existingPorts: Values[],
   spec: BatchPortSpec,
-): Values[] {
+): Values[] | null {
   const count = Math.max(1, Math.min(64, Math.floor(spec.count)));
   const prefix = spec.prefix.trim() || defaultPortPrefixForTechnology(spec.technology);
-  const usedIds = new Set(
-    existingPorts.map((p) => (p.id ?? "").trim().toLowerCase()).filter(Boolean),
-  );
-  const generated: Values[] = [];
-  let cursor = Math.max(0, Math.floor(spec.startIndex));
-
-  while (generated.length < count) {
-    const id = `${prefix}${cursor}`;
-    cursor += 1;
-    if (usedIds.has(id.toLowerCase())) continue;
-    usedIds.add(id.toLowerCase());
+  const ids = allocatePortIds(existingPorts, prefix, spec.startIndex, count);
+  if (!ids) return null;
+  return ids.map((id) => {
     const entry: Values = {
       id,
       name: id.toUpperCase(),
@@ -74,27 +66,30 @@ export function generateBatchPorts(
     if (spec.maxBandwidthMbps.trim()) {
       entry.max_bandwidth_mbps = spec.maxBandwidthMbps.trim();
     }
-    generated.push(entry);
-  }
-  return generated;
+    return entry;
+  });
 }
 
-export function duplicatePort(existingPorts: Values[], source: Values): Values {
+function allocatePortIds(ports: Values[], prefix: string, start: number, count: number) {
+  const used = new Set(ports.map((p) => p.id?.trim().toLowerCase()));
+  const ids: string[] = [];
+  for (let cursor = start; ids.length < count; cursor++) {
+    if (!Number.isSafeInteger(cursor)) return null;
+    const id = prefix + cursor;
+    if (!used.has(id.toLowerCase())) ids.push(id);
+  }
+  return ids;
+}
+
+export function duplicatePort(existingPorts: Values[], source: Values): Values | null {
   const srcId = (source.id ?? "").trim();
   const match = /^(.*?)(\d+)$/.exec(srcId);
   const basePrefix =
     (match ? match[1] : srcId) ||
     defaultPortPrefixForTechnology(source.technology ?? "");
   const start = nextPortNumber(existingPorts, basePrefix);
-  const usedIds = new Set(
-    existingPorts.map((p) => (p.id ?? "").trim().toLowerCase()).filter(Boolean),
-  );
-  let cursor = start;
-  let nextId = `${basePrefix}${cursor}`;
-  while (usedIds.has(nextId.toLowerCase())) {
-    cursor += 1;
-    nextId = `${basePrefix}${cursor}`;
-  }
+  const [nextId] = allocatePortIds(existingPorts, basePrefix, start, 1) ?? [];
+  if (!nextId) return null;
 
   return {
     ...normalizePortValues(source),

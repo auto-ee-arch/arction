@@ -3,7 +3,7 @@ mod packing;
 mod sockets;
 pub(crate) use packing::PackingCompletenessIndex;
 pub(crate) use sockets::{
-    segment_vertices, socket_covered_eth_links, SegVertex, SocketTopologyContext,
+    segment_links_between, segment_vertices, socket_covered_eth_links, SegVertex, SocketTopologyContext,
 };
 use crate::budget_common::{
     resolve_utilization_breach, resolve_zero_capacity_breach, severity_to_status, BudgetThresholds,

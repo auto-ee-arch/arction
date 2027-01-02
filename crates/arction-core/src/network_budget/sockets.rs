@@ -521,7 +521,7 @@ pub(crate) fn socket_covered_eth_links<'a>(
 /// Find all traversed links lying on paths connecting `from_node` to `to_node` within
 /// `allowed_links`, supporting both point-to-point (`from_node -> to_node`) and shared-network
 /// (`from_node -> network`) links as well as parallel/redundant traversed paths.
-fn segment_links_between<'a>(
+pub(crate) fn segment_links_between<'a>(
     from_node: &str,
     to_node: &str,
     allowed_links: &BTreeSet<&'a str>,

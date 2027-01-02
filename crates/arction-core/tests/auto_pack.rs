@@ -1732,3 +1732,32 @@ fn suggest_pack_avoids_derived_diagnostic_cantp_can_ids() {
         "auto-pack must skip diagnostic CAN-TP ID 0x106 (262), got: {assigned_id}"
     );
 }
+
+#[test]
+fn extending_a_switched_route_reuses_the_producer_and_keeps_the_existing_socket() {
+    let dir = two_node_project("", r#"  - {id: trunk, name: Trunk, ethernet: {}, from_node: node-sensor, to_node: sw, max_bandwidth_mbps: 1000, domain: domain-adas}
+  - {id: branch, name: Branch, ethernet: {}, from_node: sw, to_node: node-zcu, max_bandwidth_mbps: 1000, domain: domain-adas}
+  - {id: extra, name: Extra, ethernet: {}, from_node: sw, to_node: rear, max_bandwidth_mbps: 1000, domain: domain-adas}"#, 16, 20);
+    let root = dir.path();
+    write_file(root, "physical/nodes/more.yaml", "nodes:
+  - {id: sw, name: Switch, kind: switch, domain: domain-adas}
+  - {id: rear, name: Rear, kind: ecu, domain: domain-adas}
+");
+    let options = PackOptions::default();
+    apply_pack(root, &options).unwrap();
+    write_file(root, "logical/extra.yaml", "functions: [{id: rx, name: Receiver, domain: domain-adas}]");
+    write_file(root, "allocations/extra.yaml", "function_allocations: [{id: alloc-rx, function: rx, node: rear, domain: domain-adas}]");
+    let logical = root.join("logical/signals.yaml");
+    fs::write(&logical, fs::read_to_string(&logical).unwrap().replace("[fn-zcu-a]", "[fn-zcu-a, rx]")).unwrap();
+    let plan = suggest_pack(root, &options).unwrap();
+    assert!(!plan.has_conflicts, "{:?}", plan.conflict_messages);
+    let draft: arction_core::model::CommunicationFile = serde_yaml_ng::from_str(&plan.draft_yaml).unwrap();
+    assert_eq!(draft.socket_connections.len(), 1);
+    let next = &draft.socket_connections[0];
+    assert_eq!(next.provider.node, "node-sensor");
+    assert_eq!(next.consumers.len(), 1);
+    assert_eq!(next.consumers[0].node, "rear");
+    apply_pack(root, &options).unwrap();
+    let again = suggest_pack(root, &options).unwrap();
+    assert!(!again.has_conflicts && again.entities.is_empty() && again.remaining_unpacked.is_empty());
+}

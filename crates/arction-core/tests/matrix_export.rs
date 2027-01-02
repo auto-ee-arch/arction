@@ -1701,6 +1701,28 @@ interfaces:
         "must not emit bogus 0.. range for strictly negative signal:\n{ldf2}"
     );
 
+    for (kind, factor, limits, expected) in [
+        ("uint", 1., "min: 0.4, max: 2.6", Some("1, 2")),
+        ("uint", -1., "min: -2.6, max: -0.4", Some("1, 2")),
+        ("int", 1., "min: -2.6, max: -0.4", Some("254, 255")),
+        ("uint", -1., "min: -2.6", Some("0, 2")),
+        ("uint", 0.1, "min: 0.3, max: 0.7", Some("3, 7")),
+        ("uint", 1., "min: 0.4, max: 0.6", None),
+    ] {
+        let dir = build_lin_project(kind, 0., 1., "%");
+        let file = dir.path().join("logical/body.yaml");
+        fs::write(&file, fs::read_to_string(&file).unwrap()
+            .replace("factor: 1", &format!("factor: {factor}"))
+            .replace("min: 0, max: 1", limits)).unwrap();
+        let result = export_communication_matrix(dir.path(), MatrixExportFormat::Ldf, &MatrixExportOptions::default());
+        if let Some(range) = expected {
+            let text = String::from_utf8(result.unwrap()).unwrap();
+            assert!(text.contains(&format!("physical_value, {range},")), "{limits}: {text}");
+        } else {
+            assert!(result.is_err());
+        }
+    }
+
     // 3. Unsigned 8-bit uint with negative raw bound (min=-10, offset=0, factor=1) must fail cleanly.
     let dir3 = build_lin_project("uint", -10.0, 100.0, "%");
     let m3 = derive_communication_matrix(dir3.path(), &MatrixExportOptions::default()).unwrap();

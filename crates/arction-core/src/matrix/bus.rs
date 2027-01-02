@@ -428,32 +428,39 @@ pub(super) fn ldf(
                     )));
                 }
                 let unit = escaped(&s.unit);
-                if kind == SignalType::Signed {
-                    let signed_min = -(1_i64 << (len - 1));
-                    let signed_max = (1_i64 << (len - 1)) - 1;
-                    let modulus = 1_i64 << len;
-                    let to_raw = |v: f64| -> Result<i64, MatrixExportError> {
-                        let r = ((v - offset) / scale).round();
-                        if !r.is_finite() || r < signed_min as f64 || r > signed_max as f64 {
-                            return Err(MatrixExportError::InvalidBus(format!(
-                                "{}: physical bound {v} maps to raw {r}, outside {len}-bit signed range [{signed_min}, {signed_max}]",
-                                s.element_or_interface_id
-                            )));
-                        }
-                        Ok(r as i64)
+                let signed = kind == SignalType::Signed;
+                let modulus = 1_i64 << len;
+                let minimum = if signed { -modulus / 2 } else { 0 };
+                let maximum = minimum + modulus - 1;
+                let (lower, upper) = if scale > 0. { (s.min, s.max) } else { (s.max, s.min) };
+                let bound = |v: f64, lower: bool| {
+                    let raw = (v - offset) / scale;
+                    // Correct division noise at an integral decimal boundary before
+                    // rounding inward, including values such as 0.7 / 0.1.
+                    let nearest = raw.round();
+                    let value = if (raw - nearest).abs() <= 4. * f64::EPSILON * raw.abs() {
+                        nearest
+                    } else if lower {
+                        raw.ceil()
+                    } else {
+                        raw.floor()
                     };
-                    let (raw_lo, raw_hi) = match (s.min, s.max) {
-                        (Some(lo), Some(hi)) => {
-                            let a = to_raw(lo)?;
-                            let b = to_raw(hi)?;
-                            (a.min(b), a.max(b))
-                        }
-                        (Some(lo), None) if scale > 0.0 => (to_raw(lo)?, signed_max),
-                        (Some(lo), None) => (signed_min, to_raw(lo)?),
-                        (None, Some(hi)) if scale > 0.0 => (signed_min, to_raw(hi)?),
-                        (None, Some(hi)) => (to_raw(hi)?, signed_max),
-                        (None, None) => (signed_min, signed_max),
-                    };
+                    if !value.is_finite() || value < minimum as f64 || value > maximum as f64 {
+                        return Err(MatrixExportError::InvalidBus(format!(
+                            "{}: physical bound {v} outside {len}-bit raw range",
+                            s.element_or_interface_id
+                        )));
+                    }
+                    Ok(value as i64)
+                };
+                let raw_lo = lower.map(|v| bound(v, true)).transpose()?.unwrap_or(minimum);
+                let raw_hi = upper.map(|v| bound(v, false)).transpose()?.unwrap_or(maximum);
+                if raw_lo > raw_hi {
+                    return Err(MatrixExportError::InvalidBus(format!(
+                        "{}: no raw value in physical range", s.element_or_interface_id
+                    )));
+                }
+                if signed {
                     if raw_hi >= 0 {
                         let lo = raw_lo.max(0) as u64;
                         let hi = raw_hi as u64;
@@ -474,32 +481,9 @@ pub(super) fn ldf(
                         .unwrap();
                     }
                 } else {
-                    let raw_max = (1_u64 << len) - 1;
-                    let to_raw = |v: f64| -> Result<u64, MatrixExportError> {
-                        let r = ((v - offset) / scale).round();
-                        if !r.is_finite() || r < 0.0 || r > raw_max as f64 {
-                            return Err(MatrixExportError::InvalidBus(format!(
-                                "{}: physical bound {v} maps to raw {r}, outside {len}-bit unsigned range [0, {raw_max}]",
-                                s.element_or_interface_id
-                            )));
-                        }
-                        Ok(r as u64)
-                    };
-                    let (low, high) = match (s.min, s.max) {
-                        (Some(lo), Some(hi)) => {
-                            let a = to_raw(lo)?;
-                            let b = to_raw(hi)?;
-                            (a.min(b), a.max(b))
-                        }
-                        (Some(lo), None) if scale > 0.0 => (to_raw(lo)?, raw_max),
-                        (Some(lo), None) => (0, to_raw(lo)?),
-                        (None, Some(hi)) if scale > 0.0 => (0, to_raw(hi)?),
-                        (None, Some(hi)) => (to_raw(hi)?, raw_max),
-                        (None, None) => (0, raw_max),
-                    };
                     writeln!(
                         encodings,
-                        "        physical_value, {low}, {high}, {scale}, {offset}, \"{unit}\";"
+                        "        physical_value, {raw_lo}, {raw_hi}, {scale}, {offset}, \"{unit}\";"
                     )
                     .unwrap();
                 }

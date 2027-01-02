@@ -402,3 +402,17 @@ describe("ImpactPreview", () => {
     expect(screen.getByText(/Status ok → warning/)).toBeTruthy();
   });
 });
+
+it("shows zero and small signed bandwidth changes with explicit units", async () => {
+  const { backend, previewImpact } = createFakeImpactBackend();
+  const report = createSampleReport();
+  Object.assign(report.budgets.network[0], {
+    before_max_bandwidth_mbps: 1000, after_max_bandwidth_mbps: 1000,
+    before_avg_mbps: 0.000002, after_avg_mbps: 0, delta_avg_mbps: -0.000002,
+    before_peak_mbps: 1, after_peak_mbps: 3, delta_peak_mbps: 2,
+  });
+  previewImpact.mockResolvedValue(report);
+  render(<ImpactPreview backend={backend} refreshRevision={1} onClose={vi.fn()} />);
+  expect(await screen.findByText("Average 2 bps → 0 Gbps (-2 bps)")).toBeTruthy();
+  expect(screen.getByText("Peak 1 Mbps → 3 Mbps (+2 Mbps)")).toBeTruthy();
+});

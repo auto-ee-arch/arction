@@ -59,13 +59,16 @@ impl BandwidthUnit {
     }
 
     pub fn delta(&self, before: Option<f64>, after: Option<f64>, delta: f64) -> String {
-        let value = |v: Option<f64>| v.map(|x| self.number(x)).unwrap_or_else(|| "—".into());
+        let adaptive = [before, after].into_iter().flatten().any(|v| self.smaller_unit(v).is_some());
+        let value = |v: Option<f64>| v.map(|x| {
+            if adaptive { self.measurement(x) } else { self.number(x) }
+        }).unwrap_or_else(|| "—".into());
+        let suffix = if adaptive { String::new() } else { format!(" {}", self.label) };
         let sign = if delta >= 0.0 { "+" } else { "" };
         format!(
-            "{} → {} {} ({sign}{})",
+            "{} → {}{suffix} ({sign}{})",
             value(before),
             value(after),
-            self.label,
             self.measurement(delta)
         )
     }

@@ -1124,11 +1124,16 @@ exec "${bin}" "$@"
     try {
       const diff = path.join(dir, "diff.md");
       const summary = path.join(dir, "summary.md");
-      fs.writeFileSync(diff, "- changed entity\n".repeat(4000) + "### Final impacted team\n");
+      const report = path.join(dir, "diff.json");
+      fs.writeFileSync(report, JSON.stringify({
+        direct_changes: [{ github_team: "@auto-ee-arch/platform" }],
+        impacted_teams: [{ github_team: "@auto-ee-arch/platform" }],
+      }));
+      fs.writeFileSync(diff, "- **Platform (platform, @auto-ee-arch/platform)**\n" + "- changed entity\n".repeat(4000) + "### Final impacted team\n");
       const api = createFakeGithubApi();
       await runGithubScriptStep(
         String(step.with?.script),
-        { GITHUB_STEP_SUMMARY: summary, ARCTION_DIFF_MD_PATH: diff },
+        { GITHUB_STEP_SUMMARY: summary, ARCTION_DIFF_MD_PATH: diff, ARCTION_DIFF_JSON_PATH: report },
         api.github,
         api.core,
         {
@@ -1139,6 +1144,8 @@ exec "${bin}" "$@"
       expect(fs.readFileSync(summary, "utf8").endsWith("### Final impacted team\n")).toBe(true);
       expect(api.comments[0].body.length).toBeLessThan(65536);
       expect(api.comments[0].body).toContain("workflow run summary");
+      expect(api.comments[0].body).toContain("- changed entity");
+      expect(api.comments[0].body.split("@auto-ee-arch/platform")).toHaveLength(2);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

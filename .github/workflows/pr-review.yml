@@ -497,7 +497,6 @@ jobs:
                 }
               }
 
-              const validation = sections.join("\n").slice(header.length);
               if (diffMdRaw) {
                 const strippedDiffMd = diffMdRaw
                   .replace(/^##\s+Arction Architecture Impact Report\s*\r?\n+/, "")
@@ -519,7 +518,7 @@ jobs:
                 sections.push("", "### Reviewer Requests", "", requestedNote);
               }
 
-              return { marker, header, validation, body: sections.join("\n") + "\n" };
+              return { marker, header, body: sections.join("\n") + "\n" };
             }
 
             async function upsertStickyComment({ prNumber, marker, body }) {
@@ -590,7 +589,7 @@ jobs:
               pr,
               diffReport,
             });
-            const { marker, header, validation, body } = buildReviewComment({
+            const { marker, header, body } = buildReviewComment({
               projectPath,
               checkExitCode,
               codeownersStatus,
@@ -643,7 +642,10 @@ jobs:
                 if (comment.length + handle.length + 1 > 60000) break;
                 comment += " " + handle;
               }
-              comment += validation.slice(0, Math.max(0, 60000 - comment.length));
+              const remaining = Math.max(0, 60000 - comment.length);
+              const preview = body.slice(header.length, header.length + remaining);
+              comment += preview.replace(/(^|[^\w@])@([A-Za-z0-9-]+(?:\/[A-Za-z0-9_.-]+)?)/g,
+                (full, prefix, name) => handles.has(name.toLowerCase()) ? prefix + name : full);
             }
             await upsertStickyComment({ prNumber: pr.number, marker, body: comment });
 

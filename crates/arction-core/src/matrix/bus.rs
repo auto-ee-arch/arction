@@ -211,6 +211,11 @@ pub(super) fn dbc(
                     .collect::<Vec<_>>()
                     .join(",")
             };
+            let end = start.checked_add(len)
+                .filter(|end| len > 0 && *end <= r.length_bytes.saturating_mul(8))
+                .ok_or_else(|| MatrixExportError::InvalidBus(format!(
+                    "{}: bits {start} + {len} do not fit the DBC frame", s.element_or_interface_id
+                )))?;
             // Arction counts bits linearly. DBC uses sawtooth MSB numbering for Motorola.
             let (start, order) = if s.big_endian()? {
                 let error = || {
@@ -219,10 +224,6 @@ pub(super) fn dbc(
                         s.element_or_interface_id
                     ))
                 };
-                let end = start
-                    .checked_add(len)
-                    .filter(|end| len > 0 && *end <= r.length_bytes.saturating_mul(8))
-                    .ok_or_else(error)?;
                 let msb = (start | 7).min(end - 1);
                 // Sawtooth indices advance linearly after reflecting each byte.
                 for offset in 0..len {

@@ -2055,3 +2055,18 @@ socket_connections:
         && p.entity_id.as_deref() == Some("if-radar-obj")));
     assert!((report.budgets.network.links["link-ccu-sw"].avg_mbps - 320.08).abs() < 1e-6);
 }
+
+#[test]
+fn disconnected_mapped_signal_stays_in_setup_guide_even_when_rule_is_off() {
+    for rules in ["", "rules:\n  unpacked_interface: off\n"] {
+        let networks = DEFAULT_NETWORKS.lines().filter(|l| !l.contains("link-ccu-sw"))
+            .collect::<Vec<_>>().join("\n");
+        let dir = eth_project(2, rules, &networks, BASE_PDUS);
+        let report = check_project(dir.path());
+        assert_eq!(report.problems.iter().any(|p| p.code == "unpacked_interface"
+            && p.entity_id.as_deref() == Some("if-radar-obj")), rules.is_empty());
+        let bundle = build_pages_bundle(dir.path()).unwrap();
+        assert!(bundle.unpacked_interfaces.unwrap().iter().any(|u|
+            u.interface_id == "if-radar-obj" && u.reasons.iter().any(|r| r.contains("route"))));
+    }
+}

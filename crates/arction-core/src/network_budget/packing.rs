@@ -380,6 +380,7 @@ impl<'a> PackingCompletenessIndex<'a> {
             .get(&iface.id)
             .filter(|r| r.kind != RouteKind::Unrouted)
         else {
+            reasons.push("unresolved route between allocated Nodes".into());
             return reasons;
         };
 

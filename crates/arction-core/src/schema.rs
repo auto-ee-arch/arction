@@ -1086,6 +1086,9 @@ fn communication_schema() -> Value {
                 ],
                 "description":"Fixed L4 port (1..65535) or 'dynamic' for client/sender endpoints."
             },
+            "Listener":{
+                "type":"object","properties":{"l4_port":{"type":"integer"}}
+            },
             "SocketEndpoint":{
                 "type":"object","additionalProperties":false,
                 "required":["node","ip","l4_port"],
@@ -1120,7 +1123,15 @@ fn communication_schema() -> Value {
                     "owner":{"$ref":"#/definitions/SlugId"}
                 },
                 "allOf":[
-                    {"if":{"properties":{"protocol":{"const":"udp"}}},"then":{"properties":{"tcp":false}}}
+                    {"if":{"properties":{"protocol":{"const":"udp"}}},"then":{"properties":{"tcp":false}}},
+                    {
+                        "if":{"properties":{
+                            "protocol":{"const":"tcp"},
+                            "tcp":{"type":"object","properties":{"role":{"const":"server"}}}
+                        }},
+                        "then":{"properties":{"provider":{"$ref":"#/definitions/Listener"}}},
+                        "else":{"properties":{"consumers":{"type":"array","items":{"$ref":"#/definitions/Listener"}}}}
+                    }
                 ]
             },
             "ServiceEndpoint": service_endpoint_def(),
@@ -1314,7 +1325,7 @@ fn service_binding_def() -> Value {
             "network":{"$ref":"#/definitions/SlugId"},
             "vlan_id":vlan_id_def(),
             "priority":pcp_def(),
-            "provider":{"$ref":"#/definitions/ServiceEndpoint"},
+            "provider":{"allOf":[{"$ref":"#/definitions/ServiceEndpoint"},{"$ref":"#/definitions/Listener"}]},
             "consumers":{"type":"array","minItems":1,"items":{"$ref":"#/definitions/ServiceEndpoint"}},
             "someip":{"$ref":"#/definitions/SomeIpConfig"},
             "dds":{"$ref":"#/definitions/DdsConfig"},

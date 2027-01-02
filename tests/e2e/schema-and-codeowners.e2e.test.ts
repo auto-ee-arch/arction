@@ -128,6 +128,14 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
       expect(communication({socket_connections: [{...sockTcp, tcp: {overhead_factor: 0.9}}]})).toBe(false);
       expect(communication({socket_connections: [{...sockUdp, pdus: []}]})).toBe(false);
 
+      for (const tcp of [undefined, {}, { role: "server" }]) {
+        expect(communication({ socket_connections: [{ ...sockTcp, tcp, provider: sockUdp.provider }] })).toBe(false);
+      }
+      const client = { ...sockTcp, tcp: { role: "client" }, provider: sockUdp.provider };
+      expect(communication({ socket_connections: [client] })).toBe(false);
+      expect(communication({ socket_connections: [{ ...client, consumers: sockUdp.consumers }] })).toBe(true);
+      expect(communication({ socket_connections: [{ ...sockUdp, consumers: sockTcp.consumers }] })).toBe(false);
+
       const sbSomeip = {
         id: "sb-display",
         name: "Display SOME/IP",
@@ -148,6 +156,9 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
           eventgroups: [{ id: 1, name: "DisplayEvents", events: [0x8001] }],
         },
       };
+      expect(communication({ service_bindings: [{
+        ...sbSomeip, provider: { ...sbSomeip.provider, l4_port: "dynamic" },
+      }] })).toBe(false);
       const sbDds = {
         id: "sb-body",
         name: "Body DDS",

@@ -30,6 +30,7 @@ impl Planner<'_> {
         if !topo.service_reachable(
             route,
             eth_net,
+            iface.vlan_id,
             producer_node,
             remote_consumer_nodes.iter().copied(),
         ) {

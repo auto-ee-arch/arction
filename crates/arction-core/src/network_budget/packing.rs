@@ -350,6 +350,7 @@ impl<'a> PackingCompletenessIndex<'a> {
             topo.service_reachable(
                 route,
                 sb.network.as_deref(),
+                sb.vlan_id,
                 producer_node,
                 consumers.iter().copied(),
             )

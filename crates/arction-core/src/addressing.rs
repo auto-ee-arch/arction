@@ -794,7 +794,8 @@ pub(crate) fn validate_routes(
                     if node_ids.contains(p_node)
                         && p_node != ep.node
                         && checked_mcast_targets.insert(ep.node)
-                        && !has_vlan_path(p_node, ep.node, mcast_network, effective_vlan)
+                        && (!has_vlan_path(p_node, ep.node, mcast_network, effective_vlan)
+                            || effective_vlan.is_some_and(|vid| !has_routed_vlan_path(p_node, ep.node, mcast_network, vid)))
                     {
                         let vlan_label = effective_vlan
                             .map_or_else(|| "a common VLAN".to_string(), |v| format!("VLAN {v}"));

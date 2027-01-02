@@ -1348,3 +1348,23 @@ fn transit_switch_is_not_a_service_consumer() {
     assert!(report.problems.iter().any(|p| p.code == "unpacked_interface"
         && p.entity_id.as_deref() == Some("if-display-svc") && p.message.contains("node-sw")));
 }
+
+#[test]
+fn multicast_uses_the_selected_service_route() {
+    let dir = service_project(2, &DISPLAY_BINDING.replace("10.20.0.40", "239.1.1.1").replace("l4_port: dynamic", "l4_port: 30511"));
+    let root = dir.path();
+    let logical = root.join("logical/services.yaml");
+    fs::write(&logical, fs::read_to_string(&logical).unwrap().replace("    vlan_id: 20\n", "")).unwrap();
+    let networks = root.join("physical/networks/eth.yaml");
+    let parallel = "  - {id: pinned, name: Pinned, from_node: node-ccu, to_node: node-hmi, network: net-eth, ethernet: {allowed_vlans: [10]}, max_bandwidth_mbps: 1000, domain: domain-platform}\n";
+    fs::write(&networks, format!("{DEFAULT_NETWORKS}{parallel}")).unwrap();
+    fs::write(root.join("allocations/routes.yaml"), "interface_routes: [{id: selected, interface: if-display-svc, path: [pinned], domain: domain-cockpit}]").unwrap();
+    let report = check_project(root);
+    assert_eq!(report.budgets.network.routes["if-display-svc"].traversed_links, ["pinned"]);
+    assert!(report.problems.iter().any(|p| p.code == "multicast_vlan_unreachable"), "{:?}", report.problems);
+    assert!(report.problems.iter().any(|p| p.code == "invalid_service_route"));
+    assert_eq!(report.budgets.network.links["pinned"].avg_mbps, 100.);
+    fs::write(networks, format!("{DEFAULT_NETWORKS}{}", parallel.replace("[10]", "[20]"))).unwrap();
+    let valid = check_project(root);
+    assert!(!valid.problems.iter().any(|p| matches!(p.code.as_str(), "multicast_vlan_unreachable" | "invalid_service_route")), "{:?}", valid.problems);
+}

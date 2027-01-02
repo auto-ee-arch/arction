@@ -135,6 +135,7 @@ impl SocketTopologyContext<'_> {
         &self,
         route: &crate::problems::ResolvedInterfaceRoute,
         network: Option<&str>,
+        vlan: Option<u16>,
         provider: &str,
         mut consumers: impl Iterator<Item = &'a str>,
     ) -> bool {
@@ -143,6 +144,11 @@ impl SocketTopologyContext<'_> {
             .iter()
             .filter_map(|id| self.eth_links.get(id.as_str()).copied())
             .filter(|id| {
+                if let (Some(wires), Some(vid)) = (self.wires, vlan.or(route.vlan_id)) {
+                    if wires.get(id).is_some_and(|wire| !wire.permits(Some(vid))) {
+                        return false;
+                    }
+                }
                 network.is_none_or(|net| {
                     self.bindings
                         .effective(self.links[id])

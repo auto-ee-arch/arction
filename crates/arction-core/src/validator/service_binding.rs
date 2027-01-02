@@ -581,6 +581,18 @@ pub(super) fn validate_service_bindings(project: &LoadedProject, problems: &mut 
                     } else if !expected_remote_consumers.is_empty() {
                         let bound_consumers: BTreeSet<&str> =
                             sb.consumers.iter().map(|c| c.node.as_str()).collect();
+                        let unexpected: Vec<_> = bound_consumers
+                            .difference(&expected_remote_consumers)
+                            .copied()
+                            .filter(|&node| !saw_same || node != p_node)
+                            .collect();
+                        if !unexpected.is_empty() {
+                            fail(
+                                "unexpected_service_consumer",
+                                format!("unexpected consumer Node(s) for '{}': {}",
+                                    iface.id, unexpected.join(", ")),
+                            );
+                        }
                         let missing: Vec<&str> = expected_remote_consumers
                             .into_iter()
                             .filter(|n| !bound_consumers.contains(n))

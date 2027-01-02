@@ -331,7 +331,15 @@ impl<'a> PackingCompletenessIndex<'a> {
             ));
         }
         let bound: BTreeSet<_> = sb.consumers.iter().map(|ep| ep.node.as_str()).collect();
-        let missing: Vec<_> = consumers.difference(&bound).copied().collect();
+        let unexpected: Vec<_> = bound.difference(consumers).copied().collect();
+        if !unexpected.is_empty() {
+            reasons.push(format!(
+                "ServiceBinding '{sb_id}' has unexpected consumer Node(s): {}",
+                unexpected.join(", ")
+            ));
+        }
+        let missing: Vec<_> = consumers.difference(&bound).copied()
+            .filter(|&node| node != producer_node).collect();
         if !missing.is_empty() {
             reasons.push(format!(
                 "ServiceBinding '{sb_id}' is missing consumer endpoint(s) for Node(s): {}",
@@ -441,13 +449,12 @@ pub(super) fn compute_unpacked_interfaces<'a>(
         let Some(p_node) = iface.producer_id().and_then(|p| fn_to_node.get(p).copied()) else {
             continue;
         };
-        let remote_consumers: BTreeSet<_> = iface
+        let consumer_nodes: BTreeSet<_> = iface
             .consumers
             .iter()
             .filter_map(|c| fn_to_node.get(c.as_str()).copied())
-            .filter(|&node| node != p_node)
             .collect();
-        if remote_consumers.is_empty() {
+        if consumer_nodes.iter().all(|&node| node == p_node) {
             continue;
         }
 
@@ -455,7 +462,7 @@ pub(super) fn compute_unpacked_interfaces<'a>(
             InterfaceKind::Service => index.check_service_packing(
                 iface,
                 p_node,
-                &remote_consumers,
+                &consumer_nodes,
                 routes.get(&iface.id),
                 topo,
                 problems,

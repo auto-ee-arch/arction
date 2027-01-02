@@ -1325,3 +1325,26 @@ links:
         |p| p.code == "unpacked_interface" && p.entity_id.as_deref() == Some("if-display-svc")
     ));
 }
+
+const DISPLAY_BINDING: &str = r#"service_bindings:
+  - id: sb-display
+    name: Display
+    interface: if-display-svc
+    protocol: someip
+    network: net-eth
+    vlan_id: 20
+    provider: {node: node-ccu, ip: 10.20.0.10, l4_port: 30510, l4_protocol: udp}
+    consumers:
+      - {node: node-hmi, ip: 10.20.0.40, l4_port: dynamic, l4_protocol: udp}
+    someip: {service_id: 100, instance_id: 1, major_version: 1, minor_version: 0, transport: udp}
+"#;
+
+#[test]
+fn transit_switch_is_not_a_service_consumer() {
+    let dir = service_project(2, &DISPLAY_BINDING.replace("    someip:", "      - {node: node-sw, ip: 10.20.0.50, l4_port: dynamic, l4_protocol: udp}\n    someip:"));
+    let report = check_project(dir.path());
+    assert!(report.problems.iter().any(|p| p.code == "unexpected_service_consumer"
+        && p.message.contains("node-sw")), "{:?}", report.problems);
+    assert!(report.problems.iter().any(|p| p.code == "unpacked_interface"
+        && p.entity_id.as_deref() == Some("if-display-svc") && p.message.contains("node-sw")));
+}
